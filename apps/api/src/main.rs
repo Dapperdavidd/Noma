@@ -221,7 +221,7 @@ async fn main() -> std::io::Result<()> {
                                 let index = index.clone();
                                 async move {
                                     let (request, _) = request.into_parts();
-                                    let file = NamedFile::open_async(index).await?;
+                                    let file = NamedFile::open(index)?;
                                     let response = file.into_response(&request);
                                     Ok(ServiceResponse::new(request, response))
                                 }

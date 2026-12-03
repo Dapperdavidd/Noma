@@ -50,7 +50,7 @@ export function Browse({ discover = false }: { discover?: boolean }) {
   async function more() {
     setLoadingMore(true);
     try {
-      const p = new URLSearchParams(params);
+      const p = new URLSearchParams(requestKey);
       if (cursor) p.set("cursor", cursor);
       const v = await api<{ data: Property[]; next_cursor: string | null }>(
         `/properties?${p}`,
@@ -77,7 +77,7 @@ export function Browse({ discover = false }: { discover?: boolean }) {
         </h1>
         {discover && (
           <p className="intro">
-            New, featured and verified rentals from people across Nigeria.
+            New, featured and verified properties from people across Nigeria.
           </p>
         )}
         <SearchBar key={key} />
@@ -138,15 +138,18 @@ export function Browse({ discover = false }: { discover?: boolean }) {
             <Building2 size={42} />
             <h2>A little room for possibility.</h2>
             <p>
-              No published properties match this search yet. Try another
-              location or broaden your filters.
+              {params.size
+                ? "No published properties match this search yet. Try another location or broaden your filters."
+                : "No published properties are available yet. Check back soon as new homes are added."}
             </p>
-            <Link
-              className="button olive"
-              to={discover ? "/discover" : "/properties"}
-            >
-              Clear filters <ArrowRight size={16} />
-            </Link>
+            {params.size > 0 && (
+              <Link
+                className="button olive"
+                to={discover ? "/discover" : "/properties"}
+              >
+                Clear filters <ArrowRight size={16} />
+              </Link>
+            )}
           </div>
         )}
         {cursor && (
