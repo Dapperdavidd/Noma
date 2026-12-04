@@ -8,6 +8,8 @@ mod error;
 mod google_auth;
 mod images;
 mod inspections;
+mod maintenance;
+mod maps;
 mod notifications;
 mod observability;
 mod pagination;
@@ -83,6 +85,7 @@ async fn main() -> std::io::Result<()> {
         .await
         .expect("Database migrations failed");
     auth::spawn_session_cleanup(pool.clone());
+    maintenance::spawn(pool.clone(), email::EmailClient::from_env());
     let origins = web_origins();
     let bind = std::env::var("API_BIND")
         .or_else(|_| std::env::var("PORT").map(|port| format!("0.0.0.0:{port}")))
@@ -171,7 +174,11 @@ async fn main() -> std::io::Result<()> {
                         .is_some_and(|origin| allowed_origins.iter().any(|item| item == origin));
                 let throttled = !safe
                     && req.peer_addr().is_some_and(|peer| {
-                        !limits.allow(peer.ip(), req.path().starts_with("/api/v1/auth/"))
+                        !limits.allow(
+                            peer.ip(),
+                            req.path().starts_with("/api/v1/auth/")
+                                || req.path().starts_with("/api/v1/console/second-factor"),
+                        )
                     });
                 let future = if valid && !throttled {
                     Some(srv.call(req))
@@ -208,6 +215,7 @@ async fn main() -> std::io::Result<()> {
                     .configure(inspections::routes)
                     .configure(notifications::routes)
                     .configure(agents::routes)
+                    .configure(maps::routes)
                     .configure(admin::routes),
             )
             .configure(move |cfg| {

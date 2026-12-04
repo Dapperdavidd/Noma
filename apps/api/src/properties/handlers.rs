@@ -50,6 +50,41 @@ pub async fn status(
     repository::transition(&pool, &user, *id, &body).await?;
     Ok(HttpResponse::NoContent().finish())
 }
+#[derive(serde::Deserialize)]
+pub struct Closure {
+    status: String,
+    reason: String,
+}
+
+pub async fn confirm_availability(
+    req: HttpRequest,
+    pool: web::Data<PgPool>,
+    id: web::Path<Uuid>,
+) -> Result<HttpResponse, ApiError> {
+    let user = auth::current(&req, &pool).await?;
+    Ok(HttpResponse::Ok().json(repository::confirm_availability(&pool, &user, *id).await?))
+}
+
+pub async fn close(
+    req: HttpRequest,
+    pool: web::Data<PgPool>,
+    id: web::Path<Uuid>,
+    body: web::Json<Closure>,
+) -> Result<HttpResponse, ApiError> {
+    let user = auth::current(&req, &pool).await?;
+    repository::close(&pool, &user, *id, &body.status, &body.reason).await?;
+    Ok(HttpResponse::NoContent().finish())
+}
+
+pub async fn history(
+    req: HttpRequest,
+    pool: web::Data<PgPool>,
+    id: web::Path<Uuid>,
+) -> Result<HttpResponse, ApiError> {
+    let user = auth::current(&req, &pool).await?;
+    Ok(HttpResponse::Ok().json(repository::history(&pool, &user, *id).await?))
+}
+
 pub async fn mine(
     req: HttpRequest,
     pool: web::Data<PgPool>,
