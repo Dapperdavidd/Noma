@@ -47,6 +47,51 @@ fn hash_token(token: &str) -> String {
     hex::encode(Sha256::digest(token.as_bytes()))
 }
 
+/// The stored identifier for the caller's session, used by the administrator
+/// console to check second-factor freshness and to list signed-in devices.
+pub fn session_token_hash(req: &HttpRequest) -> Option<String> {
+    req.cookie("noma_session")
+        .map(|cookie| hash_token(cookie.value()))
+}
+
+/// A coarse network identifier: the /24 of an IPv4 address or the /48 of an
+/// IPv6 address. Enough to recognise a familiar network without retaining the
+/// full address of everyone who signs in.
+pub fn ip_prefix(req: &HttpRequest) -> Option<String> {
+    match req.peer_addr()?.ip() {
+        std::net::IpAddr::V4(address) => {
+            let [a, b, c, _] = address.octets();
+            Some(format!("{a}.{b}.{c}.0/24"))
+        }
+        std::net::IpAddr::V6(address) => {
+            let groups = address.segments();
+            Some(format!(
+                "{:x}:{:x}:{:x}::/48",
+                groups[0], groups[1], groups[2]
+            ))
+        }
+    }
+}
+
+/// A truncated hash of the browser identification string. The console shows it
+/// to help an owner recognise their own devices; the raw value is kept only for
+/// the human-readable device label.
+pub fn user_agent(req: &HttpRequest) -> Option<String> {
+    req.headers()
+        .get("user-agent")
+        .and_then(|value| value.to_str().ok())
+        .map(|value| value.chars().take(300).collect())
+}
+
+pub fn device_fingerprint(user_agent: Option<&str>, ip_prefix: Option<&str>) -> String {
+    hash_token(&format!(
+        "{}|{}",
+        user_agent.unwrap_or("unknown"),
+        ip_prefix.unwrap_or("unknown")
+    ))[..32]
+        .to_owned()
+}
+
 fn random_token() -> String {
     use rand::RngCore;
     let mut bytes = [0u8; 32];
@@ -161,18 +206,24 @@ fn session_cookie(token: String) -> Cookie<'static> {
         .max_age(Duration::days(7))
         .finish()
 }
-async fn sign_in(pool: &PgPool, user: User) -> Result<HttpResponse, ApiError> {
+async fn sign_in(req: &HttpRequest, pool: &PgPool, user: User) -> Result<HttpResponse, ApiError> {
     let token = random_token();
+    let agent = user_agent(req);
+    let network = ip_prefix(req);
     sqlx::query(
-        "INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '7 days')",
+        "INSERT INTO sessions(token_hash,user_id,expires_at,user_agent,ip_prefix)
+         VALUES($1,$2,now()+interval '7 days',$3,$4)",
     )
     .bind(hash_token(&token))
     .bind(user.id)
+    .bind(&agent)
+    .bind(&network)
     .execute(pool)
     .await?;
     Ok(HttpResponse::Ok().cookie(session_cookie(token)).json(user))
 }
 pub async fn register(
+    req: HttpRequest,
     pool: web::Data<PgPool>,
     email_client: web::Data<EmailClient>,
     body: web::Json<Credentials>,
@@ -212,9 +263,10 @@ pub async fn register(
     if let Err(error) = email_client.verification(&user.email, &verification).await {
         tracing::warn!(%error, user_id=%user.id, "Verification email delivery failed");
     }
-    sign_in(&pool, user).await
+    sign_in(&req, &pool, user).await
 }
 pub async fn login(
+    req: HttpRequest,
     pool: web::Data<PgPool>,
     body: web::Json<Credentials>,
 ) -> Result<HttpResponse, ApiError> {
@@ -241,7 +293,7 @@ pub async fn login(
     .bind(row.0)
     .fetch_one(pool.get_ref())
     .await?;
-    sign_in(&pool, user).await
+    sign_in(&req, &pool, user).await
 }
 pub async fn me(req: HttpRequest, pool: web::Data<PgPool>) -> Result<HttpResponse, ApiError> {
     Ok(HttpResponse::Ok().json(current(&req, &pool).await?))
@@ -529,6 +581,7 @@ fn names(claims: &GoogleClaims) -> (String, String) {
 }
 
 pub async fn google_sign_in(
+    req: HttpRequest,
     pool: web::Data<PgPool>,
     verifier: web::Data<GoogleVerifier>,
     body: web::Json<GoogleCredential>,
@@ -605,7 +658,7 @@ pub async fn google_sign_in(
         user
     };
     tx.commit().await?;
-    sign_in(&pool, user).await
+    sign_in(&req, &pool, user).await
 }
 
 #[derive(Serialize)]

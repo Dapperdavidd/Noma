@@ -89,6 +89,25 @@ impl EmailClient {
         .await
     }
 
+    pub async fn admin_invitation(
+        &self,
+        to: &str,
+        token: &str,
+        level: &str,
+    ) -> Result<(), String> {
+        let link = format!("{}/console/accept?token={}", self.app_url, token);
+        self.send(
+            to,
+            "You have been invited to the NOMA console",
+            format!(
+                "<h1>NOMA administrator access</h1><p>An owner invited this email address to the NOMA console with <strong>{}</strong> access.</p><p><a href=\"{}\">Accept the invitation</a></p><p>You must be signed in to NOMA with this email address to accept, and you will be asked to set up a second factor before the console opens. This invitation expires in 72 hours.</p><p>If you were not expecting this, ignore this email and tell the person who runs NOMA.</p>",
+                escape_html(level),
+                escape_html(&link)
+            ),
+        )
+        .await
+    }
+
     pub async fn activity(
         &self,
         to: &str,

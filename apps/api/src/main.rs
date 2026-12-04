@@ -1,8 +1,8 @@
-mod admin;
 mod agents;
 mod auth;
 mod billing;
 mod community;
+mod console;
 mod email;
 mod error;
 mod google_auth;
@@ -17,6 +17,7 @@ mod properties;
 mod property_verification;
 mod reports;
 mod security;
+mod totp;
 use actix_files::{Files, NamedFile};
 use actix_web::{
     App, HttpServer,
@@ -216,7 +217,7 @@ async fn main() -> std::io::Result<()> {
                     .configure(notifications::routes)
                     .configure(agents::routes)
                     .configure(maps::routes)
-                    .configure(admin::routes),
+                    .configure(console::routes),
             )
             .configure(move |cfg| {
                 if let Some(directory) = static_files.clone() {
