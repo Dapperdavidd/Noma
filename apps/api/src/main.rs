@@ -95,6 +95,8 @@ async fn main() -> std::io::Result<()> {
         .unwrap_or_else(|_| "127.0.0.1:8080".into());
     let static_dir = std::env::var("STATIC_DIR").ok();
     tracing::info!(%bind,"NOMA API starting");
+    // HTTPS-only headers follow the same switch as the secure session cookie.
+    let transport_security = std::env::var("COOKIE_SECURE").as_deref() != Ok("false");
     let limiter = web::Data::new(security::RateLimiter::from_env());
     let email = web::Data::new(email::EmailClient::from_env());
     let billing = web::Data::new(billing::BillingClient::from_env());
@@ -145,9 +147,10 @@ async fn main() -> std::io::Result<()> {
                 }
             })
             .wrap(
-                DefaultHeaders::new()
-                    .add(("X-Content-Type-Options", "nosniff"))
-                    .add(("Cache-Control", "no-store")),
+                security::security_headers(transport_security).into_iter().fold(
+                    DefaultHeaders::new(),
+                    |headers, (name, value)| headers.add((name, value)),
+                ),
             )
             .wrap(
                 actix_cors::Cors::default()
@@ -204,8 +207,11 @@ async fn main() -> std::io::Result<()> {
                     }
                 }
             })
+            // Uptime monitors commonly probe with HEAD, so both verbs answer.
             .route("/health", web::get().to(observability::live))
+            .route("/health", web::head().to(observability::live))
             .route("/ready", web::get().to(observability::ready))
+            .route("/ready", web::head().to(observability::ready))
             .configure(seo::routes)
             .service(
                 web::scope("/api/v1")

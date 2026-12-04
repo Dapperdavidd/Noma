@@ -12,7 +12,14 @@ use uuid::Uuid;
 ///
 /// `latitude` and `longitude` here are the *published* coordinates. The precise
 /// pin a lister placed is never part of this projection.
-pub(crate) const CARD: &str = "SELECT jsonb_build_object(\
+/// The projection and the source of a listing card, kept apart.
+///
+/// They are separate because the projection contains subqueries that each
+/// have their own `FROM`. Splitting one combined string on `" FROM "` to add a
+/// column would land inside a subquery, so the pieces are named instead.
+macro_rules! card_projection {
+    () => {
+        "jsonb_build_object(\
 'id',p.id,'title',p.title,'slug',p.slug,'price',p.price,\
 'move_in_total',p.move_in_total,'service_charge',p.service_charge,\
 'caution_deposit',p.caution_deposit,'agency_fee',p.agency_fee,\
@@ -29,7 +36,21 @@ pub(crate) const CARD: &str = "SELECT jsonb_build_object(\
 'availability_confirmed_at',p.availability_confirmed_at,\
 'created_at',p.created_at,'city',c.name,'state',s.name,'area',a.name,\
 'cover_image',(SELECT url FROM property_images WHERE property_id=p.id ORDER BY is_cover DESC,position LIMIT 1)\
-) FROM properties p JOIN cities c ON c.id=p.city_id JOIN states s ON s.id=p.state_id LEFT JOIN areas a ON a.id=p.area_id";
+)"
+    };
+}
+
+macro_rules! card_source {
+    () => {
+        " FROM properties p JOIN cities c ON c.id=p.city_id JOIN states s ON s.id=p.state_id LEFT JOIN areas a ON a.id=p.area_id"
+    };
+}
+
+/// The public shape of a listing in a list or on a map.
+///
+/// `latitude` and `longitude` here are the *published* coordinates. The precise
+/// pin a lister placed is never part of this projection.
+pub(crate) const CARD: &str = concat!("SELECT ", card_projection!(), card_source!());
 
 /// Great-circle distance in kilometres between a fixed point and each row's
 /// published pin. Clamped before `acos` because floating point rounding can
@@ -59,11 +80,13 @@ fn distance_expression(latitude: f64, longitude: f64) -> String {
 
 /// `CARD`, with the measured distance from a point added to each result.
 fn card_with_distance(latitude: f64, longitude: f64) -> String {
-    let (projection, from) = CARD
-        .split_once(" FROM ")
-        .expect("CARD selects a projection from a table");
     format!(
-        "{projection} || jsonb_build_object('distance_km',{}) FROM {from}",
+        concat!(
+            "SELECT ",
+            card_projection!(),
+            " || jsonb_build_object('distance_km',{})",
+            card_source!()
+        ),
         distance_expression(latitude, longitude)
     )
 }
@@ -924,4 +947,53 @@ pub async fn mine(pool: &PgPool, user_id: Uuid, page: &Page) -> Result<Value, Ap
         None
     };
     Ok(json!({"data":data,"next_cursor":next_cursor}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_card_selects_a_projection_from_the_properties_table() {
+        assert!(CARD.starts_with("SELECT jsonb_build_object("));
+        assert!(CARD.contains(" FROM properties p JOIN cities c"));
+        assert!(CARD.trim_end().ends_with("LEFT JOIN areas a ON a.id=p.area_id"));
+    }
+
+    #[test]
+    fn the_distance_variant_adds_a_top_level_column_not_a_nested_one() {
+        let sql = card_with_distance(6.44, 3.47);
+        // The distance must be concatenated onto the whole object, immediately
+        // before the main FROM — not inside the cover-image subquery, which is
+        // what naively splitting on the first " FROM " used to do.
+        let concat_at = sql.find(" || jsonb_build_object('distance_km'").unwrap();
+        let main_from = sql.find(" FROM properties p").unwrap();
+        assert!(concat_at < main_from);
+        let cover = sql.find("(SELECT url FROM property_images").unwrap();
+        assert!(cover < concat_at);
+        // One statement, one top-level FROM for the properties table.
+        assert_eq!(sql.matches(" FROM properties p").count(), 1);
+    }
+
+    #[test]
+    fn the_distance_expression_carries_the_centre_and_stays_parameter_free() {
+        let expression = distance_expression(6.441235, 3.471235);
+        assert!(expression.contains("6.441235"));
+        assert!(expression.contains("3.471235"));
+        assert!(expression.starts_with("round("));
+        // Rounded to three decimals, so the ordering, the cursor and the
+        // returned value are all the same number.
+        assert!(expression.ends_with("::numeric,3)"));
+        assert!(!expression.contains("$LAT"));
+        assert!(!expression.contains("$LNG"));
+    }
+
+    #[test]
+    fn a_negative_or_unreal_centre_never_reaches_the_statement() {
+        // Formatting is Rust's own, so no request text is interpolated.
+        let expression = distance_expression(-33.918861, 18.4233);
+        assert!(expression.contains("-33.918861"));
+        assert!(!expression.contains(';'));
+        assert!(!expression.contains("--"));
+    }
 }
