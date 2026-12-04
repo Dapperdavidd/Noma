@@ -18,6 +18,7 @@ mod properties;
 mod property_verification;
 mod reports;
 mod security;
+mod seo;
 mod totp;
 use actix_files::{Files, NamedFile};
 use actix_web::{
@@ -205,6 +206,7 @@ async fn main() -> std::io::Result<()> {
             })
             .route("/health", web::get().to(observability::live))
             .route("/ready", web::get().to(observability::ready))
+            .configure(seo::routes)
             .service(
                 web::scope("/api/v1")
                     .configure(auth::routes)
@@ -228,12 +230,48 @@ async fn main() -> std::io::Result<()> {
                         Files::new("/", directory)
                             .index_file("index.html")
                             .prefer_utf8(true)
+                            // Every unmatched path is the single-page shell.
+                            // Before sending it, the preview tags are rewritten
+                            // for a listing, and the signed-in areas and the
+                            // console are marked as not for indexing.
                             .default_handler(fn_service(move |request: ServiceRequest| {
                                 let index = index.clone();
                                 async move {
+                                    let pool = request
+                                        .app_data::<web::Data<sqlx::PgPool>>()
+                                        .cloned();
+                                    let path = request.path().to_owned();
+                                    let html = seo::wants_html(request.request());
                                     let (request, _) = request.into_parts();
-                                    let file = NamedFile::open(index)?;
-                                    let response = file.into_response(&request);
+                                    let shell = match std::fs::read_to_string(&index) {
+                                        Ok(shell) => shell,
+                                        Err(_) => {
+                                            let file = NamedFile::open(&index)?;
+                                            let response = file.into_response(&request);
+                                            return Ok(ServiceResponse::new(request, response));
+                                        }
+                                    };
+                                    let body = if !html {
+                                        shell
+                                    } else if seo::private_area(&path) {
+                                        seo::mark_private(&shell)
+                                    } else if let (Some(slug), Some(pool)) =
+                                        (seo::listing_slug(&path), pool)
+                                    {
+                                        match seo::listing_preview(&pool, slug).await {
+                                            Some(preview) => seo::apply_preview(&shell, &preview),
+                                            None => shell,
+                                        }
+                                    } else {
+                                        shell
+                                    };
+                                    let response = actix_web::HttpResponse::Ok()
+                                        .content_type("text/html; charset=utf-8")
+                                        .insert_header((
+                                            actix_web::http::header::CACHE_CONTROL,
+                                            "no-cache",
+                                        ))
+                                        .body(body);
                                     Ok(ServiceResponse::new(request, response))
                                 }
                             })),

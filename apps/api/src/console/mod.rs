@@ -80,5 +80,13 @@ pub fn routes(cfg: &mut web::ServiceConfig) {
             "/console/properties/{id}/pin",
             web::patch().to(operations::correct_pin),
         )
-        .route("/console/finance", web::get().to(operations::finance));
+        .route("/console/finance", web::get().to(operations::finance))
+        .route(
+            "/console/finance/{id}/events",
+            web::get().to(operations::payment_events),
+        )
+        .route(
+            "/console/finance/{id}/refund",
+            web::post().to(operations::record_refund),
+        );
 }

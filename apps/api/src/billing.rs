@@ -124,8 +124,17 @@ pub async fn products(
     .fetch_all(pool.get_ref())
     .await?;
     Ok(HttpResponse::Ok().json(json!({
-        "enabled": client.secret.is_some(),
-        "data": data
+        // Paid features are closed until the owner approves prices and terms and
+        // connects a payment account. Listing a property and contacting a lister
+        // are free, and no paid product is offered while this is false.
+        "enabled": client.secret.is_some() && !data.is_empty(),
+        "payments_configured": client.secret.is_some(),
+        "data": data,
+        "closed_reason": if data.is_empty() {
+            Some("Paid plans are not open yet. Listing a property and contacting a lister are free.")
+        } else {
+            None
+        },
     })))
 }
 
@@ -190,18 +199,35 @@ pub async fn checkout(
 
     let purchase_id = Uuid::new_v4();
     let reference = format!("noma-{purchase_id}");
+    let mut tx = pool.begin().await?;
+    // The price, duration and name are copied onto the purchase here. A later
+    // price change must never be able to rewrite what somebody was charged.
     sqlx::query(
-        "INSERT INTO billing_purchases(id,user_id,product_id,property_id,provider_reference,amount_kobo)
-         VALUES($1,$2,$3,$4,$5,$6)",
+        "INSERT INTO billing_purchases(
+            id,user_id,product_id,property_id,provider_reference,amount_kobo,
+            product_name_at_purchase,price_kobo_at_purchase,duration_days_at_purchase,
+            terms_at_purchase)
+         SELECT $1,$2,$3,$4,$5,b.price_kobo,b.name,b.price_kobo,b.duration_days,b.description
+         FROM billing_products b WHERE b.id=$3",
     )
     .bind(purchase_id)
     .bind(user.id)
     .bind(&body.product_id)
     .bind(body.property_id)
     .bind(&reference)
-    .bind(amount)
-    .execute(pool.get_ref())
+    .execute(&mut *tx)
     .await?;
+    record_event(
+        &mut tx,
+        purchase_id,
+        "initialized",
+        amount,
+        Some(&reference),
+        None,
+        None,
+    )
+    .await?;
+    tx.commit().await?;
 
     let response = client
         .http
@@ -276,6 +302,34 @@ pub async fn checkout(
     })))
 }
 
+/// Append one money event. `billing_events` rejects updates and deletes at the
+/// database level, so the payment history is a record rather than a mutable
+/// summary.
+async fn record_event(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    purchase_id: Uuid,
+    kind: &str,
+    amount_kobo: i64,
+    provider_reference: Option<&str>,
+    actor_id: Option<Uuid>,
+    note: Option<&str>,
+) -> Result<(), ApiError> {
+    sqlx::query(
+        "INSERT INTO billing_events(id,purchase_id,kind,amount_kobo,provider_reference,actor_id,note)
+         VALUES($1,$2,$3,$4,$5,$6,$7)",
+    )
+    .bind(Uuid::new_v4())
+    .bind(purchase_id)
+    .bind(kind)
+    .bind(amount_kobo)
+    .bind(provider_reference)
+    .bind(actor_id)
+    .bind(note)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
 async fn apply_success(
     pool: &PgPool,
     reference: &str,
@@ -310,6 +364,16 @@ async fn apply_success(
     )
     .bind(purchase.id)
     .execute(&mut *tx)
+    .await?;
+    record_event(
+        &mut tx,
+        purchase.id,
+        "succeeded",
+        amount,
+        Some(reference),
+        None,
+        None,
+    )
     .await?;
     if let Some(property_id) = purchase.property_id {
         let changed = sqlx::query(

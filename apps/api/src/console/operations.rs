@@ -778,6 +778,112 @@ pub async fn finance(
     })))
 }
 
+#[derive(Deserialize)]
+pub struct Refund {
+    reason: String,
+}
+
+/// Record a refund that was issued.
+///
+/// This writes NOMA's own record. It does not move money: the refund is made in
+/// the payment provider's dashboard, and recorded here so the two can be
+/// reconciled. Saying so plainly matters more than appearing to do more.
+pub async fn record_refund(
+    req: HttpRequest,
+    pool: web::Data<PgPool>,
+    id: web::Path<Uuid>,
+    body: web::Json<Refund>,
+) -> Result<HttpResponse, ApiError> {
+    let admin = access::require_fresh(&req, &pool, Capability::ManageFinance).await?;
+    if !(5..=2000).contains(&body.reason.trim().len()) {
+        return Err(bad("Record a reason of 5–2,000 characters for this refund"));
+    }
+    let mut tx = pool.begin().await?;
+    let purchase: Option<(String, i64, String)> = sqlx::query_as(
+        "SELECT status,amount_kobo,provider_reference FROM billing_purchases
+         WHERE id=$1 FOR UPDATE",
+    )
+    .bind(*id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let (status, amount, reference) =
+        purchase.ok_or(ApiError(StatusCode::NOT_FOUND, "Payment not found"))?;
+    if status != "succeeded" {
+        return Err(bad("Only a successful payment can be refunded"));
+    }
+    sqlx::query(
+        "UPDATE billing_purchases
+         SET status='refunded',refunded_at=now(),refund_reason=$2,refunded_by=$3,updated_at=now()
+         WHERE id=$1",
+    )
+    .bind(*id)
+    .bind(body.reason.trim())
+    .bind(admin.user.id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO billing_events(id,purchase_id,kind,amount_kobo,provider_reference,actor_id,note)
+         VALUES($1,$2,'refunded',$3,$4,$5,$6)",
+    )
+    .bind(Uuid::new_v4())
+    .bind(*id)
+    .bind(amount)
+    .bind(&reference)
+    .bind(admin.user.id)
+    .bind(body.reason.trim())
+    .execute(&mut *tx)
+    .await?;
+    // A refunded promotion stops being a promotion.
+    sqlx::query(
+        "UPDATE properties SET featured_until=NULL,updated_at=now()
+         WHERE id=(SELECT property_id FROM billing_purchases WHERE id=$1)",
+    )
+    .bind(*id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "DELETE FROM billing_entitlements WHERE purchase_id=$1",
+    )
+    .bind(*id)
+    .execute(&mut *tx)
+    .await?;
+    access::record(
+        &mut *tx,
+        &admin,
+        "payment_refund_recorded",
+        "payment",
+        Some(*id),
+        json!({"reason": body.reason.trim(), "amount_kobo": amount, "reference": reference}),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(HttpResponse::Ok().json(json!({
+        "note": "Recorded in NOMA. Issue the refund itself in the payment provider's dashboard and reconcile both records.",
+    })))
+}
+
+/// The recorded money events for one payment, in order.
+pub async fn payment_events(
+    req: HttpRequest,
+    pool: web::Data<PgPool>,
+    id: web::Path<Uuid>,
+) -> Result<HttpResponse, ApiError> {
+    access::require(&req, &pool, Capability::ViewFinance).await?;
+    let data: Vec<Value> = sqlx::query_scalar(
+        "SELECT jsonb_build_object(
+            'id',e.id,'kind',e.kind,'amount_kobo',e.amount_kobo,'currency',e.currency,
+            'provider_reference',e.provider_reference,'note',e.note,'created_at',e.created_at,
+            'actor',(SELECT u.email FROM users u WHERE u.id=e.actor_id)
+         )
+         FROM billing_events e WHERE e.purchase_id=$1
+         ORDER BY e.created_at,e.id",
+    )
+    .bind(*id)
+    .fetch_all(pool.get_ref())
+    .await?;
+    Ok(HttpResponse::Ok().json(json!({"data": data})))
+}
+
 /// Service health as the console sees it.
 pub async fn health(req: HttpRequest, pool: web::Data<PgPool>) -> Result<HttpResponse, ApiError> {
     access::require(&req, &pool, Capability::ViewOperations).await?;
