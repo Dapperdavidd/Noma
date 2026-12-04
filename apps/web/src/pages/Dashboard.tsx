@@ -9,8 +9,15 @@ import {
   Star,
   Sparkles,
   ShieldCheck,
+  MapPin,
+  Navigation,
+  Radio,
+  CheckCircle2,
+  Clock,
 } from "lucide-react";
 import { api, money, type Property } from "../api";
+import { directionsUrl, currentPosition } from "../maps";
+import { usePageMeta } from "../meta";
 import { hero } from "../demo";
 import { useAuth } from "../auth";
 import { Notice } from "../components";
@@ -19,9 +26,24 @@ type Lead = {
   id: string;
   name: string;
   email: string;
+  whatsapp: string | null;
+  phone: string | null;
   message: string;
   property: string;
+  property_slug: string;
   status: string;
+  channel: string;
+  owner_note: string | null;
+  updated_at: string;
+  events: number;
+};
+type LeadEvent = {
+  id: string;
+  status: string;
+  channel: string | null;
+  note: string | null;
+  created_at: string;
+  actor: string | null;
 };
 type Page<T> = { data: T[]; next_cursor: string | null };
 type Summary = {
@@ -36,12 +58,32 @@ type Inspection = {
   note: string;
   role: "host" | "guest";
   reviewed: boolean;
+  meeting_point: string | null;
+  meeting_note: string | null;
+  has_meeting_pin: boolean;
+  sharing_location: boolean;
   property: { id: string; title: string; slug: string };
   other_party: { id: string; name: string };
+};
+type LocationShare = {
+  user_id: string;
+  name: string;
+  is_you: boolean;
+  latitude: string | number | null;
+  longitude: string | number | null;
+  accuracy_m: number | null;
+  position_updated_at: string | null;
+  started_at: string;
+  expires_at: string;
 };
 export function Dashboard() {
   const [params, setParams] = useSearchParams();
   const { user } = useAuth();
+  usePageMeta({
+    title: "Your properties | NOMA",
+    description: undefined,
+    noindex: true,
+  });
   const [items, setItems] = useState<Property[]>([]);
   const [leads, setLeads] = useState<Lead[]>([]);
   const [inspections, setInspections] = useState<Inspection[]>([]);
@@ -123,6 +165,32 @@ export function Dashboard() {
       setError((e as Error).message);
     }
   }
+  async function confirmAvailability(p: Property) {
+    setError("");
+    try {
+      await api(`/properties/${p.id}/availability`, { method: "POST" });
+      await load();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+  async function closeListing(p: Property, value: string) {
+    const reason = window.prompt(
+      `Mark “${p.title}” as ${value}. Add a short note for your own records (3–500 characters):`,
+      value === "rented" ? "Rented out" : "No longer available",
+    );
+    if (reason === null) return;
+    setError("");
+    try {
+      await api(`/properties/${p.id}/closure`, {
+        method: "POST",
+        body: JSON.stringify({ status: value, reason }),
+      });
+      await load();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
   async function inspectionStatus(id: string, value: string) {
     setError("");
     try {
@@ -153,11 +221,6 @@ export function Dashboard() {
         {(user?.role === "agent" || user?.role === "admin") && (
           <Link className="text-link" to="/dashboard/profile">
             Edit agent profile <ArrowUpRight size={15} />
-          </Link>
-        )}
-        {user?.role === "admin" && (
-          <Link className="text-link" to="/admin">
-            Review and verification <ArrowUpRight size={15} />
           </Link>
         )}
       </div>
@@ -211,6 +274,18 @@ export function Dashboard() {
                       {money(p.price)} · {p.city}
                     </p>
                     <span className="status-pill">{p.status}</span>
+                    {p.status === "active" && (
+                      <AvailabilityState
+                        property={p}
+                        onConfirm={() => void confirmAvailability(p)}
+                      />
+                    )}
+                    {p.status === "active" && !p.latitude && (
+                      <p className="fine-print warn">
+                        <MapPin size={12} /> No map pin — add one so people
+                        searching the map can find it.
+                      </p>
+                    )}
                   </div>
                   <Link className="text-link" to={`/dashboard/edit/${p.slug}`}>
                     Edit <ArrowUpRight size={15} />
@@ -239,7 +314,14 @@ export function Dashboard() {
                   <select
                     aria-label={`Status of ${p.title}`}
                     value={p.status}
-                    onChange={(e) => status(p, e.target.value)}
+                    onChange={(e) => {
+                      const value = e.target.value;
+                      // Taking a listing down asks for a reason, which is kept
+                      // in that listing's history.
+                      if (["sold", "rented", "expired"].includes(value))
+                        void closeListing(p, value);
+                      else void status(p, value);
+                    }}
                     disabled={p.status === "suspended"}
                   >
                     {[
@@ -283,33 +365,12 @@ export function Dashboard() {
           <>
             <div className="leads">
               {leads.map((l) => (
-                <article key={l.id}>
-                  <select
-                    aria-label={`Inquiry status for ${l.name}`}
-                    value={l.status}
-                    onChange={async (e) => {
-                      try {
-                        await api(`/dashboard/inquiries/${l.id}`, {
-                          method: "PATCH",
-                          body: JSON.stringify({ status: e.target.value }),
-                        });
-                        await load();
-                      } catch (e) {
-                        setError((e as Error).message);
-                      }
-                    }}
-                  >
-                    {["new", "contacted", "closed"].map((s) => (
-                      <option key={s}>{s}</option>
-                    ))}
-                  </select>
-                  <h3>{l.name}</h3>
-                  <p className="muted">{l.property}</p>
-                  <p>{l.message}</p>
-                  <a className="text-link" href={`mailto:${l.email}`}>
-                    Reply by email <ArrowUpRight size={16} />
-                  </a>
-                </article>
+                <LeadRow
+                  key={l.id}
+                  lead={l}
+                  onChanged={load}
+                  onError={setError}
+                />
               ))}
             </div>
             {leadCursor && (
@@ -412,6 +473,16 @@ export function Dashboard() {
                     </button>
                   )}
               </div>
+              {["requested", "confirmed"].includes(inspection.status) && (
+                <Meeting
+                  inspection={inspection}
+                  onChanged={load}
+                  onError={setError}
+                />
+              )}
+              {inspection.status === "confirmed" && (
+                <LocationSharing inspection={inspection} onError={setError} />
+              )}
               {inspection.role === "guest" &&
                 inspection.status === "completed" &&
                 !inspection.reviewed && (
@@ -437,6 +508,496 @@ export function Dashboard() {
         </div>
       )}
     </>
+  );
+}
+
+/// How recently the lister confirmed the listing is still available, and the
+/// one-press way to confirm it again.
+function AvailabilityState({
+  property,
+  onConfirm,
+}: {
+  property: Property;
+  onConfirm: () => void;
+}) {
+  const confirmed = property.availability_confirmed_at
+    ? new Date(property.availability_confirmed_at)
+    : null;
+  const days = confirmed
+    ? Math.floor((Date.now() - confirmed.getTime()) / 86_400_000)
+    : null;
+  const due = days === null || days > 30;
+  return (
+    <p className={`fine-print availability-state ${due ? "warn" : ""}`}>
+      {due ? <Clock size={12} /> : <CheckCircle2 size={12} />}
+      {days === null
+        ? "Availability not confirmed. "
+        : days === 0
+          ? "Confirmed available today. "
+          : `Confirmed available ${days} day${days === 1 ? "" : "s"} ago. `}
+      {due && (
+        <button type="button" className="text-link" onClick={onConfirm}>
+          Still available — confirm
+        </button>
+      )}
+    </p>
+  );
+}
+
+const CHANNELS: [string, string][] = [
+  ["on_platform", "On NOMA"],
+  ["whatsapp", "WhatsApp"],
+  ["phone", "Phone call"],
+  ["telegram", "Telegram"],
+  ["instagram", "Instagram"],
+];
+
+/// One inquiry, with the channel the conversation moved to and its history.
+///
+/// The channel records only where the lister says they continued. NOMA cannot
+/// see a WhatsApp or phone conversation and the interface does not pretend
+/// otherwise.
+function LeadRow({
+  lead,
+  onChanged,
+  onError,
+}: {
+  lead: Lead;
+  onChanged: () => Promise<void>;
+  onError: (message: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [events, setEvents] = useState<LeadEvent[] | null>(null);
+  const [note, setNote] = useState("");
+  const [channel, setChannel] = useState(lead.channel);
+  const [busy, setBusy] = useState(false);
+
+  async function update(status: string) {
+    setBusy(true);
+    onError("");
+    try {
+      await api(`/dashboard/inquiries/${lead.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          status,
+          channel,
+          note: note.trim() || null,
+        }),
+      });
+      setNote("");
+      setEvents(null);
+      await onChanged();
+    } catch (reason) {
+      onError((reason as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function showHistory() {
+    setOpen((value) => !value);
+    if (events) return;
+    try {
+      const body = await api<{ data: LeadEvent[] }>(
+        `/dashboard/inquiries/${lead.id}/timeline`,
+      );
+      setEvents(body.data);
+    } catch (reason) {
+      onError((reason as Error).message);
+    }
+  }
+
+  const whatsapp = lead.whatsapp?.replace(/\D/g, "");
+  return (
+    <article>
+      <select
+        aria-label={`Inquiry status for ${lead.name}`}
+        value={lead.status}
+        disabled={busy}
+        onChange={(event) => void update(event.target.value)}
+      >
+        {["new", "contacted", "closed"].map((value) => (
+          <option key={value}>{value}</option>
+        ))}
+      </select>
+      <h3>{lead.name}</h3>
+      <p className="muted">{lead.property}</p>
+      <p>{lead.message}</p>
+      {lead.owner_note && (
+        <p className="lead-note">Your note: {lead.owner_note}</p>
+      )}
+      <label className="lead-channel">
+        Where you are talking
+        <select
+          value={channel}
+          onChange={(event) => setChannel(event.target.value)}
+        >
+          {CHANNELS.map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="lead-channel">
+        Add a note to the history (only you see this)
+        <input
+          value={note}
+          onChange={(event) => setNote(event.target.value)}
+          maxLength={2000}
+          placeholder="e.g. Sent photos and agreed to inspect on Saturday"
+        />
+      </label>
+      <div className="lead-actions">
+        <button
+          type="button"
+          className="button outline small"
+          disabled={busy}
+          onClick={() => void update(lead.status)}
+        >
+          Save to history
+        </button>
+        <a className="text-link" href={`mailto:${lead.email}`}>
+          Email <ArrowUpRight size={14} />
+        </a>
+        {whatsapp && (
+          <a
+            className="text-link"
+            href={`https://wa.me/${whatsapp}`}
+            target="_blank"
+            rel="noreferrer"
+          >
+            WhatsApp <ArrowUpRight size={14} />
+          </a>
+        )}
+        <button
+          type="button"
+          className="text-link"
+          onClick={() => void showHistory()}
+        >
+          {open ? "Hide history" : `History (${lead.events})`}
+        </button>
+      </div>
+      {open && (
+        <ol className="lead-timeline">
+          {(events || []).map((event) => (
+            <li key={event.id}>
+              <strong>{event.status}</strong>
+              <span className="muted">
+                {" "}
+                {new Date(event.created_at).toLocaleString("en-NG", {
+                  dateStyle: "medium",
+                  timeStyle: "short",
+                })}
+                {event.channel ? ` · ${event.channel.replace(/_/g, " ")}` : ""}
+              </span>
+              {event.note && <p>{event.note}</p>}
+            </li>
+          ))}
+          {events?.length === 0 && (
+            <li className="muted">Nothing recorded yet.</li>
+          )}
+        </ol>
+      )}
+    </article>
+  );
+}
+
+/// Where to meet for an inspection. Set by the lister, visible only to the two
+/// people attending, and never shown on the public listing.
+function Meeting({
+  inspection,
+  onChanged,
+  onError,
+}: {
+  inspection: Inspection;
+  onChanged: () => Promise<void>;
+  onError: (message: string) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [pin, setPin] = useState<{
+    latitude: number;
+    longitude: number;
+  } | null>(null);
+  const host = inspection.role === "host";
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const values = Object.fromEntries(new FormData(event.currentTarget));
+    setBusy(true);
+    onError("");
+    try {
+      await api(`/inspections/${inspection.id}/meeting`, {
+        method: "PUT",
+        body: JSON.stringify({
+          meeting_point: String(values.meeting_point || ""),
+          note: String(values.note || "") || null,
+          latitude: pin?.latitude ?? null,
+          longitude: pin?.longitude ?? null,
+        }),
+      });
+      setEditing(false);
+      await onChanged();
+    } catch (reason) {
+      onError((reason as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!host)
+    return inspection.meeting_point ? (
+      <div className="meeting-point">
+        <p>
+          <MapPin size={14} /> <strong>Meeting point:</strong>{" "}
+          {inspection.meeting_point}
+        </p>
+        {inspection.meeting_note && (
+          <p className="muted">{inspection.meeting_note}</p>
+        )}
+        <p className="fine-print">
+          Only you and the lister can see this. Tell someone where you are going
+          before you travel.
+        </p>
+      </div>
+    ) : (
+      <p className="fine-print">
+        The lister has not set a meeting point yet. They will add one and the
+        exact address when they confirm.
+      </p>
+    );
+
+  return (
+    <div className="meeting-point">
+      {inspection.meeting_point && !editing ? (
+        <>
+          <p>
+            <MapPin size={14} /> <strong>Meeting point:</strong>{" "}
+            {inspection.meeting_point}
+          </p>
+          {inspection.meeting_note && (
+            <p className="muted">{inspection.meeting_note}</p>
+          )}
+          <button
+            type="button"
+            className="text-link"
+            onClick={() => setEditing(true)}
+          >
+            Change it
+          </button>
+        </>
+      ) : (
+        <form onSubmit={save} className="meeting-form">
+          <label>
+            Where will you meet them?
+            <input
+              name="meeting_point"
+              required
+              minLength={3}
+              maxLength={300}
+              defaultValue={inspection.meeting_point || ""}
+              placeholder="e.g. The estate gate on Admiralty Way, by the security post"
+            />
+          </label>
+          <label>
+            Anything else they need to know
+            <input
+              name="note"
+              maxLength={1000}
+              defaultValue={inspection.meeting_note || ""}
+              placeholder="e.g. Ask for Mr Bello at the gate. Parking is on the left."
+            />
+          </label>
+          <div className="meeting-actions">
+            <button
+              type="button"
+              className="button outline small"
+              onClick={async () => {
+                onError("");
+                try {
+                  setPin(await currentPosition());
+                } catch (reason) {
+                  onError((reason as Error).message);
+                }
+              }}
+            >
+              <MapPin size={14} />
+              {pin ? "Pin set to where you are" : "Pin where you are now"}
+            </button>
+            <button className="button olive small" disabled={busy}>
+              {busy ? "Saving…" : "Save the meeting point"}
+            </button>
+            {inspection.meeting_point && (
+              <button
+                type="button"
+                className="text-link"
+                onClick={() => setEditing(false)}
+              >
+                Cancel
+              </button>
+            )}
+          </div>
+          <p className="fine-print">
+            Only the person attending this inspection sees this. It is never
+            added to the public listing.
+          </p>
+        </form>
+      )}
+    </div>
+  );
+}
+
+/// Opt-in, participant-only, expiring location sharing for one inspection.
+function LocationSharing({
+  inspection,
+  onError,
+}: {
+  inspection: Inspection;
+  onError: (message: string) => void;
+}) {
+  const [shares, setShares] = useState<LocationShare[]>([]);
+  const [sharing, setSharing] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const refresh = async () => {
+    try {
+      const body = await api<{ data: LocationShare[] }>(
+        `/inspections/${inspection.id}/locations`,
+      );
+      setShares(body.data);
+      setSharing(body.data.some((share) => share.is_you));
+    } catch {
+      // Sharing is a convenience; a failure here must not break the page.
+    }
+  };
+
+  useEffect(() => {
+    void refresh();
+    // Poll only while this inspection is on screen, and only every 20 seconds.
+    const timer = window.setInterval(() => void refresh(), 20_000);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inspection.id]);
+
+  // Report a position only while the person has sharing turned on.
+  useEffect(() => {
+    if (!sharing) return;
+    let stopped = false;
+    const send = async () => {
+      try {
+        const position = await currentPosition();
+        if (stopped) return;
+        await api(`/inspections/${inspection.id}/location`, {
+          method: "PUT",
+          body: JSON.stringify({
+            latitude: position.latitude,
+            longitude: position.longitude,
+          }),
+        });
+      } catch {
+        // A declined permission or a stopped share simply stops updates.
+      }
+    };
+    void send();
+    const timer = window.setInterval(() => void send(), 30_000);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+    };
+  }, [sharing, inspection.id]);
+
+  async function start() {
+    setBusy(true);
+    onError("");
+    try {
+      await api(`/inspections/${inspection.id}/location`, {
+        method: "POST",
+        body: JSON.stringify({ minutes: 60 }),
+      });
+      setSharing(true);
+      await refresh();
+    } catch (reason) {
+      onError((reason as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function stop() {
+    setBusy(true);
+    onError("");
+    try {
+      await api(`/inspections/${inspection.id}/location`, { method: "DELETE" });
+      setSharing(false);
+      await refresh();
+    } catch (reason) {
+      onError((reason as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const theirs = shares.find((share) => !share.is_you);
+  const theirPin =
+    theirs && theirs.latitude !== null && theirs.longitude !== null
+      ? {
+          latitude: Number(theirs.latitude),
+          longitude: Number(theirs.longitude),
+        }
+      : null;
+
+  return (
+    <div className="location-sharing">
+      <h4>
+        <Radio size={15} /> Live location
+      </h4>
+      <p className="fine-print">
+        Optional, and only for this inspection. Only the other person attending
+        can see it, it stops by itself after an hour, and you can stop it at any
+        moment. NOMA keeps your latest position only while it is running.
+      </p>
+      {sharing ? (
+        <button
+          className="button danger small"
+          disabled={busy}
+          onClick={() => void stop()}
+        >
+          {busy ? "Stopping…" : "Stop sharing my location"}
+        </button>
+      ) : (
+        <button
+          className="button outline small"
+          disabled={busy}
+          onClick={() => void start()}
+        >
+          {busy ? "Starting…" : "Share my location for an hour"}
+        </button>
+      )}
+      {theirs && (
+        <p className="shared-with-you">
+          {theirPin ? (
+            <>
+              {theirs.name} is sharing their location
+              {theirs.position_updated_at
+                ? `, updated ${new Date(theirs.position_updated_at).toLocaleTimeString("en-NG", { hour: "2-digit", minute: "2-digit" })}`
+                : ""}
+              .{" "}
+              <a
+                className="text-link"
+                href={directionsUrl(theirPin, theirs.name)}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Directions to them <Navigation size={13} />
+              </a>
+            </>
+          ) : (
+            `${theirs.name} has started sharing but has not sent a position yet.`
+          )}
+        </p>
+      )}
+    </div>
   );
 }
 

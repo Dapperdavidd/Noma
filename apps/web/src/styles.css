@@ -3466,3 +3466,143 @@ form .amenity-picker input {
     overflow-x: auto;
   }
 }
+
+/* ---------- Dashboard: availability, leads, meetings, sharing ---------- */
+
+.availability-state {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  flex-wrap: wrap;
+  margin: 0.35rem 0 0;
+}
+.fine-print.warn {
+  color: #8a5a1f;
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  flex-wrap: wrap;
+}
+.availability-state .text-link {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--olive);
+  font-size: inherit;
+}
+.lead-note {
+  padding: 0.5rem 0.7rem;
+  border-left: 3px solid var(--line);
+  background: var(--cream);
+  font-size: 0.9rem;
+}
+.lead-channel {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0.5rem 0;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+.lead-channel input,
+.lead-channel select {
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 0.9rem;
+  color: #202a2b;
+}
+.lead-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 0.6rem;
+}
+.lead-actions .text-link {
+  background: none;
+  border: 0;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  color: var(--olive);
+  font-size: 0.88rem;
+}
+.lead-timeline {
+  list-style: none;
+  margin: 0.75rem 0 0;
+  padding: 0.75rem 0 0;
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: 0.5rem;
+  font-size: 0.88rem;
+}
+.lead-timeline p {
+  margin: 0.2rem 0 0;
+}
+.meeting-point {
+  margin-top: 0.85rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--olive);
+  border-radius: 0 10px 10px 0;
+  background: var(--cream);
+}
+.meeting-point p {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.35rem;
+  margin: 0 0 0.35rem;
+  font-size: 0.92rem;
+}
+.meeting-point .text-link {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--olive);
+  font-size: 0.88rem;
+}
+.meeting-form {
+  display: grid;
+  gap: 0.6rem;
+}
+.meeting-form label {
+  display: grid;
+  gap: 0.25rem;
+  font-size: 0.84rem;
+  color: var(--muted);
+}
+.meeting-form input {
+  padding: 0.5rem 0.65rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 0.92rem;
+  color: #202a2b;
+}
+.meeting-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.location-sharing {
+  margin-top: 0.85rem;
+  padding: 0.85rem 1rem;
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+}
+.location-sharing h4 {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0 0 0.35rem;
+  font-size: 0.95rem;
+}
+.location-sharing .fine-print {
+  margin-bottom: 0.6rem;
+  max-width: 54ch;
+}
+.shared-with-you {
+  margin: 0.6rem 0 0;
+  font-size: 0.9rem;
+}
