@@ -55,6 +55,16 @@ pub async fn create(
         .execute(&mut *tx)
         .await?;
     sqlx::query(
+        "INSERT INTO inspection_events(id,inspection_id,actor_id,status,note)
+         VALUES($1,$2,$3,'requested',$4)",
+    )
+    .bind(Uuid::new_v4())
+    .bind(id)
+    .bind(user.id)
+    .bind(body.note.trim())
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
         "INSERT INTO notifications(id,user_id,kind,title,body,href)
          VALUES($1,$2,'inspection_requested','New inspection request',$3,'/dashboard?tab=inspections')",
     )
@@ -93,6 +103,11 @@ pub async fn mine(req: HttpRequest, pool: web::Data<PgPool>) -> Result<HttpRespo
         "SELECT jsonb_build_object(
             'id',i.id,'status',i.status,'proposed_at',i.proposed_at,'note',i.note,
             'created_at',i.created_at,'role',CASE WHEN i.agent_id=$1 THEN 'host' ELSE 'guest' END,
+            'meeting_point',i.meeting_point,'meeting_note',i.meeting_note,
+            'has_meeting_pin',i.meeting_latitude IS NOT NULL,
+            'sharing_location',EXISTS(
+                SELECT 1 FROM inspection_location_shares s
+                WHERE s.inspection_id=i.id AND s.stopped_at IS NULL AND s.expires_at>now()),
             'property',jsonb_build_object('id',p.id,'title',p.title,'slug',p.slug),
             'other_party',CASE WHEN i.agent_id=$1
                 THEN jsonb_build_object('id',seeker.id,'name',seeker.first_name || ' ' || seeker.last_name)
@@ -165,11 +180,38 @@ pub async fn update(
             "An inspection can only be completed after its scheduled time",
         ));
     }
-    sqlx::query("UPDATE inspections SET status=$1,updated_at=now() WHERE id=$2")
-        .bind(&body.status)
+    sqlx::query(
+        "UPDATE inspections
+         SET status=$1,updated_at=now(),
+             confirmed_at=CASE WHEN $1='confirmed' THEN now() ELSE confirmed_at END
+         WHERE id=$2",
+    )
+    .bind(&body.status)
+    .bind(*id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO inspection_events(id,inspection_id,actor_id,status)
+         VALUES($1,$2,$3,$4)",
+    )
+    .bind(Uuid::new_v4())
+    .bind(*id)
+    .bind(user.id)
+    .bind(&body.status)
+    .execute(&mut *tx)
+    .await?;
+    // An inspection that is finished or called off stops any live location
+    // sharing attached to it, and erases the positions.
+    if matches!(body.status.as_str(), "completed" | "cancelled") {
+        sqlx::query(
+            "UPDATE inspection_location_shares
+             SET stopped_at=now(),latitude=NULL,longitude=NULL,accuracy_m=NULL
+             WHERE inspection_id=$1 AND stopped_at IS NULL",
+        )
         .bind(*id)
         .execute(&mut *tx)
         .await?;
+    }
     let recipient = if user.id == agent_id {
         seeker_id
     } else {

@@ -10,6 +10,7 @@ mod images;
 mod inspections;
 mod maintenance;
 mod maps;
+mod meetings;
 mod notifications;
 mod observability;
 mod pagination;
@@ -214,6 +215,7 @@ async fn main() -> std::io::Result<()> {
                     .configure(community::routes)
                     .configure(images::routes)
                     .configure(inspections::routes)
+                    .configure(meetings::routes)
                     .configure(notifications::routes)
                     .configure(agents::routes)
                     .configure(maps::routes)

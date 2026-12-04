@@ -133,7 +133,14 @@ pub async fn leads(
     let user = auth::current(&req, &pool).await?;
     let limit = page.limit();
     let mut query: QueryBuilder<Postgres> = QueryBuilder::new(
-        "SELECT jsonb_build_object('id',i.id,'message',i.message,'status',i.status,'created_at',i.created_at,'property',p.title,'name',u.first_name || ' ' || u.last_name,'email',u.email) FROM inquiries i JOIN properties p ON p.id=i.property_id JOIN users u ON u.id=i.user_id WHERE p.agent_id=",
+        "SELECT jsonb_build_object(
+            'id',i.id,'message',i.message,'status',i.status,'channel',i.channel,
+            'owner_note',i.owner_note,'created_at',i.created_at,'updated_at',i.updated_at,
+            'property',p.title,'property_slug',p.slug,
+            'name',u.first_name || ' ' || u.last_name,'email',u.email,
+            'whatsapp',u.whatsapp,'phone',u.phone,
+            'events',(SELECT count(*) FROM inquiry_events e WHERE e.inquiry_id=i.id)
+         ) FROM inquiries i JOIN properties p ON p.id=i.property_id JOIN users u ON u.id=i.user_id WHERE p.agent_id=",
     );
     query.push_bind(user.id);
     if let Some((created_at, id)) = page.decoded_cursor()? {
@@ -235,6 +242,53 @@ pub async fn amenities(pool: web::Data<PgPool>) -> Result<HttpResponse, ApiError
 #[derive(Deserialize)]
 pub struct LeadStatus {
     status: String,
+    /// Where the lister says the conversation continued. NOMA records only
+    /// that claim: it has no visibility into a private WhatsApp or phone
+    /// conversation and never represents one as a known outcome.
+    channel: Option<String>,
+    note: Option<String>,
+}
+
+const LEAD_CHANNELS: [&str; 5] = ["on_platform", "whatsapp", "telegram", "phone", "instagram"];
+
+/// The recorded history of one inquiry, for the lister who received it.
+pub async fn lead_timeline(
+    req: HttpRequest,
+    pool: web::Data<PgPool>,
+    id: web::Path<Uuid>,
+) -> Result<HttpResponse, ApiError> {
+    let user = auth::current(&req, &pool).await?;
+    let visible: bool = sqlx::query_scalar(
+        "SELECT EXISTS(
+            SELECT 1 FROM inquiries i JOIN properties p ON p.id=i.property_id
+            WHERE i.id=$1 AND (p.agent_id=$2 OR i.user_id=$2))",
+    )
+    .bind(*id)
+    .bind(user.id)
+    .fetch_one(pool.get_ref())
+    .await?;
+    if !visible {
+        return Err(ApiError(
+            actix_web::http::StatusCode::NOT_FOUND,
+            "Inquiry not found",
+        ));
+    }
+    let data: Vec<Value> = sqlx::query_scalar(
+        "SELECT jsonb_build_object(
+            'id',e.id,'status',e.status,'channel',e.channel,'note',e.note,
+            'created_at',e.created_at,
+            'actor',(SELECT u.first_name || ' ' || u.last_name FROM users u WHERE u.id=e.actor_id)
+         )
+         FROM inquiry_events e WHERE e.inquiry_id=$1
+         ORDER BY e.created_at,e.id",
+    )
+    .bind(*id)
+    .fetch_all(pool.get_ref())
+    .await?;
+    Ok(HttpResponse::Ok().json(json!({
+        "data": data,
+        "note": "NOMA records what happened on NOMA. A channel shows where the lister said the conversation continued; the content of an off-platform conversation is not known to NOMA.",
+    })))
 }
 pub async fn lead_status(
     req: HttpRequest,
@@ -247,15 +301,38 @@ pub async fn lead_status(
     if !["new", "contacted", "closed"].contains(&body.status.as_str()) {
         return Err(bad("Invalid inquiry status"));
     }
+    let channel = body
+        .channel
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    if channel.is_some_and(|value| !LEAD_CHANNELS.contains(&value)) {
+        return Err(bad("Invalid contact channel"));
+    }
+    let note = body
+        .note
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    if note.is_some_and(|value| value.len() > 2000) {
+        return Err(bad("Keep the note under 2,000 characters"));
+    }
     let mut tx = pool.begin().await?;
     let updated: Option<(Uuid, String)> = sqlx::query_as(
-        "UPDATE inquiries i SET status=$1 FROM properties p
+        "UPDATE inquiries i
+         SET status=$1,
+             channel=COALESCE($4,i.channel),
+             owner_note=COALESCE($5,i.owner_note),
+             updated_at=now()
+         FROM properties p
          WHERE i.property_id=p.id AND i.id=$2 AND p.agent_id=$3
          RETURNING i.user_id,p.title",
     )
     .bind(&body.status)
     .bind(*id)
     .bind(user.id)
+    .bind(channel)
+    .bind(note)
     .fetch_optional(&mut *tx)
     .await?;
     let Some((recipient, property)) = updated else {
@@ -264,6 +341,18 @@ pub async fn lead_status(
             "Inquiry not found",
         ));
     };
+    sqlx::query(
+        "INSERT INTO inquiry_events(id,inquiry_id,actor_id,status,channel,note)
+         VALUES($1,$2,$3,$4,$5,$6)",
+    )
+    .bind(Uuid::new_v4())
+    .bind(*id)
+    .bind(user.id)
+    .bind(&body.status)
+    .bind(channel)
+    .bind(note)
+    .execute(&mut *tx)
+    .await?;
     sqlx::query(
         "INSERT INTO notifications(id,user_id,kind,title,body,href)
          VALUES($1,$2,'inquiry_updated','Inquiry updated',$3,'/dashboard?tab=inquiries')",
@@ -297,6 +386,10 @@ pub fn routes(cfg: &mut web::ServiceConfig) {
     cfg.route("/locations", web::get().to(locations))
         .route("/amenities", web::get().to(amenities))
         .route("/dashboard/inquiries/{id}", web::patch().to(lead_status))
+        .route(
+            "/dashboard/inquiries/{id}/timeline",
+            web::get().to(lead_timeline),
+        )
         .route("/favorites", web::get().to(favorites))
         .route("/favorites/properties", web::get().to(saved_properties))
         .route("/favorites/{id}", web::put().to(favorite))
