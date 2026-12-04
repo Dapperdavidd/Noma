@@ -6,7 +6,8 @@ import { Auth, Protected } from "./auth";
 import { Header, Footer } from "./components";
 import { AgentProfile } from "./pages/AgentProfile";
 import { Account } from "./pages/Account";
-import { Admin } from "./pages/Admin";
+import { Console, AcceptInvitation } from "./console/Console";
+import { Help } from "./pages/Help";
 import { Home } from "./pages/Home";
 import { Browse } from "./pages/Browse";
 import { Authentication } from "./pages/Authentication";
@@ -137,20 +138,13 @@ export default function App() {
             </>
           }
         />
-        <Route
-          path="/admin"
-          element={
-            <>
-              <Header />
-              <Protected agent>
-                <main className="section">
-                  <Admin />
-                </main>
-              </Protected>
-              <Footer />
-            </>
-          }
-        />
+        {/* The console has its own shell: it is not part of the public site,
+            is absent from every public menu and the sitemap, and is served
+            noindex. The server checks administrator membership on every one of
+            its requests, so the address itself grants nothing. */}
+        <Route path="/console/accept" element={<AcceptInvitation />} />
+        <Route path="/console/*" element={<Console />} />
+        <Route path="/help/*" element={<Help />} />
         <Route
           path="/dashboard/properties/:id/verification"
           element={
