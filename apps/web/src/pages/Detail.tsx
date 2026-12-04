@@ -16,12 +16,18 @@ import {
   Send,
   Star,
   CalendarDays,
+  Navigation,
+  CircleDollarSign,
+  CalendarCheck,
 } from "lucide-react";
-import { api, money, type Property } from "../api";
+import { api, coordinatesOf, money, type Property } from "../api";
 import { hero } from "../demo";
 import { Header, Footer, Notice } from "../components";
 import { useAuth } from "../auth";
 import { useFavorites } from "../favorites";
+import { LocationMap } from "../PropertyMap";
+import { directionsUrl } from "../maps";
+import { usePageMeta } from "../meta";
 
 export function Detail() {
   const { slug } = useParams();
@@ -36,6 +42,14 @@ export function Detail() {
   const [selected, setSelected] = useState(0);
   const { user } = useAuth();
   const favorites = useFavorites();
+  usePageMeta({
+    title: p ? `${p.title} — ${money(p.price)} | NOMA` : "Property | NOMA",
+    description: p
+      ? `${p.property_type} in ${[p.area, p.city].filter(Boolean).join(", ")}. ${
+          p.description?.slice(0, 150) || ""
+        }`
+      : undefined,
+  });
   useEffect(() => {
     setP(null);
     setError("");
@@ -208,6 +222,7 @@ export function Detail() {
                 <p className="muted">
                   {p.area}, {p.city}, {p.state}
                 </p>
+                <PropertyLocation property={p} />
                 <p className="listing-relationship">
                   {p.lister_relationship === "authorized_agent"
                     ? "Listed by an agent who confirmed they are authorized by the owner."
@@ -219,6 +234,8 @@ export function Detail() {
                   {money(p.price)}
                   {p.rental_period && <span> / {p.rental_period}</span>}
                 </div>
+                <MoveInCost property={p} />
+                <Availability property={p} />
                 {p.is_verified && (
                   <p className="verified">
                     <ShieldCheck size={16} /> Property verified
@@ -421,6 +438,136 @@ export function Detail() {
       </main>
       <Footer />
     </>
+  );
+}
+
+/// The map for one listing, plus the plain statement of how precise the pin is.
+///
+/// A seeker needs to know whether they are looking at the building or the
+/// neighbourhood, so the page says which it is rather than leaving them to
+/// guess from the zoom level.
+function PropertyLocation({ property }: { property: Property }) {
+  const pin = coordinatesOf(property);
+  const approximate = property.location_precision !== "exact";
+  if (!pin)
+    return (
+      <p className="fine-print">
+        This listing does not have a map location yet. Ask the lister to confirm
+        exactly where the property is before you travel to it.
+      </p>
+    );
+  return (
+    <div className="property-location">
+      <LocationMap
+        coordinate={pin}
+        title={property.title}
+        approximate={approximate}
+      />
+      <p className="fine-print">
+        {approximate
+          ? "This pin shows the general area, not the exact address. Homes that people live in are shown approximately so the occupants are not exposed. The lister will give you the exact address and a meeting point when an inspection is confirmed."
+          : "This pin shows the exact location the lister provided."}
+      </p>
+      <a
+        className="button outline"
+        href={directionsUrl(pin, property.title)}
+        target="_blank"
+        rel="noreferrer"
+      >
+        <Navigation size={16} />
+        {approximate ? "Directions to this area" : "Directions"}
+      </a>
+    </div>
+  );
+}
+
+/// The whole amount needed to move in, itemised.
+///
+/// Showing only the headline rent is the single most common way a listing
+/// misleads somebody, so every fee the lister declared is listed with its own
+/// name and the total is stated.
+function MoveInCost({ property }: { property: Property }) {
+  const lines = (
+    [
+      ["Rent or price", property.price],
+      ["Service charge", property.service_charge],
+      ["Caution deposit", property.caution_deposit],
+      ["Agency fee", property.agency_fee],
+      ["Legal fee", property.legal_fee],
+      ["Other fees", property.other_fees],
+    ] as [string, number | null | undefined][]
+  ).filter(([, amount]) => typeof amount === "number" && amount > 0) as [
+    string,
+    number,
+  ][];
+  const total = property.move_in_total;
+  if (lines.length <= 1 && typeof total !== "number")
+    return (
+      <p className="fine-print">
+        This lister has not itemised deposits or fees. Ask what else is payable
+        before you commit to anything.
+      </p>
+    );
+  return (
+    <details className="move-in-cost" open={lines.length > 1}>
+      <summary>
+        <CircleDollarSign size={15} />
+        {typeof total === "number"
+          ? `${money(total)} to move in`
+          : "Cost breakdown"}
+      </summary>
+      <ul>
+        {lines.map(([label, amount]) => (
+          <li key={label}>
+            <span>{label}</span>
+            <span>{money(amount)}</span>
+          </li>
+        ))}
+        {typeof total === "number" && (
+          <li className="total">
+            <span>Total to move in</span>
+            <span>{money(total)}</span>
+          </li>
+        )}
+      </ul>
+      {property.fees_note && <p className="fine-print">{property.fees_note}</p>}
+      <p className="fine-print">
+        These amounts are what the lister entered. Confirm them in writing
+        before paying anything.
+      </p>
+    </details>
+  );
+}
+
+/// When the place is free, and how recently that was confirmed.
+function Availability({ property }: { property: Property }) {
+  const confirmed = property.availability_confirmed_at
+    ? new Date(property.availability_confirmed_at)
+    : null;
+  const days = confirmed
+    ? Math.floor((Date.now() - confirmed.getTime()) / 86_400_000)
+    : null;
+  const stale = days === null || days > 30;
+  return (
+    <p className={`availability ${stale ? "stale" : ""}`}>
+      <CalendarCheck size={15} />
+      {property.available_from
+        ? `Available from ${new Date(
+            property.available_from,
+          ).toLocaleDateString("en-NG", {
+            day: "numeric",
+            month: "long",
+            year: "numeric",
+          })}. `
+        : ""}
+      {days === null
+        ? "Availability has not been confirmed by the lister."
+        : days === 0
+          ? "Availability confirmed today."
+          : days === 1
+            ? "Availability confirmed yesterday."
+            : `Availability last confirmed ${days} days ago.`}
+    </p>
   );
 }
 

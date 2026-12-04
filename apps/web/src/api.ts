@@ -11,11 +11,33 @@ export type User = {
   is_verified: boolean;
   has_password: boolean;
 };
+export type Coordinates = { latitude: number; longitude: number };
+
 export type Property = {
   id: string;
   slug: string;
   title: string;
   price: number;
+  /// Price plus every fee and deposit the lister declared.
+  move_in_total?: number;
+  service_charge?: number | null;
+  caution_deposit?: number | null;
+  agency_fee?: number | null;
+  legal_fee?: number | null;
+  other_fees?: number | null;
+  fees_note?: string | null;
+  available_from?: string | null;
+  availability_confirmed_at?: string | null;
+  closed_reason?: string | null;
+  /// The *published* coordinates. For a home somebody lives in these are
+  /// deliberately approximate, and the exact pin is never sent to the public.
+  latitude?: number | null;
+  longitude?: number | null;
+  location_precision?: "exact" | "approximate";
+  /// Present only in the lister's or an administrator's own view.
+  exact_latitude?: number | null;
+  exact_longitude?: number | null;
+  distance_km?: number | string | null;
   listing_type: string;
   lister_relationship?: "owner" | "authorized_agent";
   property_type: string;
@@ -100,6 +122,25 @@ export async function api<T>(path: string, options?: RequestInit): Promise<T> {
   const text = await response.text();
   return text ? (JSON.parse(text) as T) : (undefined as T);
 }
+/// Postgres sends `numeric` as a JSON string, so a coordinate or distance can
+/// arrive either way.
+export function asNumber(value: unknown): number | null {
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value === "string" && value.trim() !== "") {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+export function coordinatesOf(property: Property): Coordinates | null {
+  const latitude = asNumber(property.latitude);
+  const longitude = asNumber(property.longitude);
+  return latitude === null || longitude === null
+    ? null
+    : { latitude, longitude };
+}
+
 export const money = (price: number) =>
   new Intl.NumberFormat("en-NG", {
     style: "currency",

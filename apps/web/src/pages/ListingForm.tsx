@@ -1,10 +1,28 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { ArrowRight, ArrowLeft, X } from "lucide-react";
-import { api, type Property, type Location } from "../api";
+import { api, asNumber, money, type Property, type Location } from "../api";
 import { uploadPhoto, uploadVideo, type ManagedUpload } from "../uploads";
 import { Notice } from "../components";
 import { useAuth } from "../auth";
+import { PinPicker } from "../PropertyMap";
+import type { Coordinate } from "../maps";
+
+/// Categories a person lives in. These may only publish an approximate pin,
+/// which the server also enforces.
+const RESIDENTIAL = ["apartment", "house", "duplex"];
+
+const FEE_FIELDS = [
+  ["service_charge", "Service charge", "Yearly building or estate charge"],
+  [
+    "caution_deposit",
+    "Caution deposit",
+    "Refundable deposit held by the lister",
+  ],
+  ["agency_fee", "Agency fee", "What the agent charges the tenant or buyer"],
+  ["legal_fee", "Legal or agreement fee", "Documentation and agreement costs"],
+  ["other_fees", "Other fees", "Anything else payable before moving in"],
+] as const;
 
 export function ListingForm() {
   const { user } = useAuth();
@@ -25,6 +43,12 @@ export function ListingForm() {
   const [videoUrls, setVideoUrls] = useState("");
   const [managedVideos, setManagedVideos] = useState<ManagedUpload[]>([]);
   const [uploading, setUploading] = useState(false);
+  const [pin, setPin] = useState<Coordinate | null>(null);
+  const [precision, setPrecision] = useState<"exact" | "approximate">(
+    "approximate",
+  );
+  const [propertyType, setPropertyType] = useState("apartment");
+  const [fees, setFees] = useState<Record<string, string>>({});
   const pendingUploads = useRef(new Set<string>());
   const navigate = useNavigate();
   useEffect(() => {
@@ -62,6 +86,26 @@ export function ListingForm() {
           setState(v.state_id || "");
           setCity(v.city_id || "");
           setType(v.listing_type);
+          setPropertyType(v.property_type);
+          setPrecision(
+            v.location_precision === "exact" ? "exact" : "approximate",
+          );
+          // The lister's own view carries the precise pin; the published one is
+          // only ever approximate, so editing must start from the precise one.
+          const latitude = asNumber(v.exact_latitude ?? v.latitude);
+          const longitude = asNumber(v.exact_longitude ?? v.longitude);
+          setPin(
+            latitude === null || longitude === null
+              ? null
+              : { latitude, longitude },
+          );
+          setFees({
+            service_charge: v.service_charge?.toString() || "",
+            caution_deposit: v.caution_deposit?.toString() || "",
+            agency_fee: v.agency_fee?.toString() || "",
+            legal_fee: v.legal_fee?.toString() || "",
+            other_fees: v.other_fees?.toString() || "",
+          });
         })
         .catch((e) => setError(e.message));
   }, [slug]);
@@ -142,15 +186,31 @@ export function ListingForm() {
         const managed = managedVideos.find((video) => video.url === url);
         return managed ? { upload_id: managed.upload_id, url } : url;
       });
+    const amount = (name: string) => {
+      const raw = String(values[name] ?? "").trim();
+      if (!raw) return null;
+      const parsed = Number(raw);
+      return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : null;
+    };
     const body = {
       ...values,
       amenity_ids: selectedAmenities,
       price: Number(values.price),
+      service_charge: amount("service_charge"),
+      caution_deposit: amount("caution_deposit"),
+      agency_fee: amount("agency_fee"),
+      legal_fee: amount("legal_fee"),
+      other_fees: amount("other_fees"),
+      fees_note: String(values.fees_note || "").trim() || null,
+      available_from: String(values.available_from || "") || null,
       bedrooms: values.bedrooms ? Number(values.bedrooms) : null,
       bathrooms: values.bathrooms ? Number(values.bathrooms) : null,
       size_sqm: values.size_sqm ? Number(values.size_sqm) : null,
       area_id: values.area_id || null,
       rental_period: type === "sale" ? null : values.rental_period,
+      latitude: pin?.latitude ?? null,
+      longitude: pin?.longitude ?? null,
+      location_precision: residential ? "approximate" : precision,
       images: imageValues,
       videos: videoValues,
     };
@@ -179,6 +239,11 @@ export function ListingForm() {
       setBusy(false);
     }
   }
+  const residential = RESIDENTIAL.includes(propertyType);
+  const moveInTotal = [
+    Number(fees.price || 0),
+    ...FEE_FIELDS.map(([name]) => Number(fees[name] || 0)),
+  ].reduce((total, value) => total + (Number.isFinite(value) ? value : 0), 0);
   const selectedState = locations.find((s) => s.id === state);
   const selectedCity = selectedState?.cities.find((c) => c.id === city);
   const imageList = imageUrls
@@ -234,7 +299,11 @@ export function ListingForm() {
             </label>
             <label>
               Property type
-              <select name="property_type" defaultValue={p?.property_type}>
+              <select
+                name="property_type"
+                value={propertyType}
+                onChange={(e) => setPropertyType(e.target.value)}
+              >
                 {[
                   "apartment",
                   "house",
@@ -291,6 +360,9 @@ export function ListingForm() {
                 step="1"
                 required
                 defaultValue={p?.price}
+                onChange={(e) =>
+                  setFees((old) => ({ ...old, price: e.target.value }))
+                }
               />
             </label>
             {type !== "sale" && (
@@ -330,7 +402,63 @@ export function ListingForm() {
         </section>
         <section>
           <h2>
-            02 <span>A place on the map</span>
+            02 <span>The whole cost</span>
+          </h2>
+          <p className="muted">
+            People leave a listing when the real cost appears later. Enter every
+            amount payable before moving in, and NOMA will show the total on the
+            listing. Leave a field empty if it does not apply.
+          </p>
+          <div className="form-row three">
+            {FEE_FIELDS.map(([name, label, help]) => (
+              <label key={name}>
+                {label} (₦)
+                <input
+                  type="number"
+                  name={name}
+                  min="0"
+                  step="1"
+                  inputMode="numeric"
+                  value={fees[name] ?? ""}
+                  onChange={(e) =>
+                    setFees((old) => ({ ...old, [name]: e.target.value }))
+                  }
+                />
+                <span className="field-help">{help}</span>
+              </label>
+            ))}
+          </div>
+          {moveInTotal > 0 && (
+            <p className="move-in-preview">
+              Shown on the listing as <strong>{money(moveInTotal)}</strong> to
+              move in.
+            </p>
+          )}
+          <label>
+            Anything else people should know about costs
+            <textarea
+              name="fees_note"
+              rows={2}
+              maxLength={1000}
+              defaultValue={p?.fees_note || ""}
+              placeholder="e.g. Service charge covers security, waste and the estate generator. Caution deposit is refundable at the end of the tenancy."
+            />
+          </label>
+          <label>
+            Available from
+            <input
+              type="date"
+              name="available_from"
+              defaultValue={p?.available_from?.slice(0, 10) || ""}
+            />
+            <span className="field-help">
+              Leave empty if it is available now.
+            </span>
+          </label>
+        </section>
+        <section>
+          <h2>
+            03 <span>A place on the map</span>
           </h2>
           <div className="form-row">
             <label>
@@ -389,10 +517,46 @@ export function ListingForm() {
               defaultValue={p?.address}
             />
           </label>
+          <h3>Put it on the map</h3>
+          <p className="muted">
+            A property without a pin cannot be published, because people search
+            by area and on the map.
+          </p>
+          <PinPicker value={pin} onChange={setPin} addressHint={p?.address} />
+          {residential ? (
+            <p className="field-help privacy-note">
+              Because people live here, the public listing shows an approximate
+              pin — the right street and neighbourhood, not the front door. You
+              and NOMA keep the exact pin, and you give the exact address and a
+              meeting point once you confirm an inspection.
+            </p>
+          ) : (
+            <label>
+              How precisely should the location be published?
+              <select
+                value={precision}
+                onChange={(e) =>
+                  setPrecision(
+                    e.target.value === "exact" ? "exact" : "approximate",
+                  )
+                }
+              >
+                <option value="approximate">
+                  Approximate — show the general area
+                </option>
+                <option value="exact">Exact — show the precise location</option>
+              </select>
+              <span className="field-help">
+                Land, offices and commercial spaces can usually show an exact
+                location. Choose approximate if anyone is living on the
+                property.
+              </span>
+            </label>
+          )}
         </section>
         <section>
           <h2>
-            03 <span>Show the space</span>
+            04 <span>Show the space</span>
           </h2>
           <p className="muted">
             Show what makes the space special. The first photo becomes the

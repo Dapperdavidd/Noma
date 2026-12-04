@@ -1,15 +1,31 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
   ArrowRight,
   Building2,
   ChevronDown,
+  Crosshair,
+  List,
+  Map as MapIcon,
   SlidersHorizontal,
 } from "lucide-react";
 import { api, type Property } from "../api";
 import { Header, Footer, Notice, SearchBar, PropertyCard } from "../components";
 import { useFavorites } from "../favorites";
 import { PropertyFilters } from "../filters";
+import { ResultsMap } from "../PropertyMap";
+import { currentPosition, type Coordinate, type MapRegion } from "../maps";
+import { usePageMeta } from "../meta";
+
+const MAP_KEYS = [
+  "north",
+  "south",
+  "east",
+  "west",
+  "near_latitude",
+  "near_longitude",
+  "radius_km",
+] as const;
 
 export function Browse({ discover = false }: { discover?: boolean }) {
   const [params, setParams] = useSearchParams();
@@ -18,12 +34,34 @@ export function Browse({ discover = false }: { discover?: boolean }) {
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
   const [loadingMore, setLoadingMore] = useState(false);
+  const [view, setView] = useState<"list" | "map">("list");
+  const [selected, setSelected] = useState<string | null>(null);
+  const [mapCenter, setMapCenter] = useState<Coordinate | null>(null);
+  const [locating, setLocating] = useState(false);
+  const [locationError, setLocationError] = useState("");
+  // The area the map is currently showing, held until the person asks to
+  // search it. Panning the map does not silently change the results.
+  const pendingRegion = useRef<MapRegion | null>(null);
+  const [regionDirty, setRegionDirty] = useState(false);
   const favorites = useFavorites();
   const key = params.toString();
+  usePageMeta({
+    title: discover
+      ? "Discover properties across Nigeria | NOMA"
+      : "Find a place to rent or buy | NOMA",
+    description: discover
+      ? "New, featured and verified homes, apartments and spaces listed by real people across Nigeria."
+      : "Search homes, apartments and spaces for sale, rent and short let across Nigeria on a map or as a list.",
+  });
+  const nearby = params.has("near_latitude");
+  const areaSearch = params.has("north");
   const requestKey =
-    discover && !params.has("sort")
+    discover && !params.has("sort") && !nearby
       ? `${key}${key ? "&" : ""}sort=featured`
       : key;
+  // Asking for mapped results only would hide listings without a pin, so the
+  // list stays complete and the map simply shows fewer of them.
+  const radius = params.get("radius_km") || "5";
   useEffect(() => {
     let active = true;
     setBusy(true);
@@ -47,6 +85,53 @@ export function Browse({ discover = false }: { discover?: boolean }) {
       active = false;
     };
   }, [requestKey]);
+  const searchThisArea = useCallback(() => {
+    const region = pendingRegion.current;
+    if (!region) return;
+    const next = new URLSearchParams(params);
+    for (const mapKey of MAP_KEYS) next.delete(mapKey);
+    next.set("north", region.north.toFixed(6));
+    next.set("south", region.south.toFixed(6));
+    next.set("east", region.east.toFixed(6));
+    next.set("west", region.west.toFixed(6));
+    next.delete("cursor");
+    setRegionDirty(false);
+    setParams(next);
+  }, [params, setParams]);
+
+  function clearMapArea() {
+    const next = new URLSearchParams(params);
+    for (const mapKey of MAP_KEYS) next.delete(mapKey);
+    next.delete("cursor");
+    if (next.get("sort") === "distance") next.delete("sort");
+    setRegionDirty(false);
+    setMapCenter(null);
+    setParams(next);
+  }
+
+  async function searchNearMe() {
+    setLocating(true);
+    setLocationError("");
+    try {
+      const position = await currentPosition();
+      const next = new URLSearchParams(params);
+      for (const mapKey of MAP_KEYS) next.delete(mapKey);
+      next.set("near_latitude", position.latitude.toFixed(6));
+      next.set("near_longitude", position.longitude.toFixed(6));
+      next.set("radius_km", params.get("radius_km") || "5");
+      next.set("sort", "distance");
+      next.delete("cursor");
+      setMapCenter(position);
+      setView("map");
+      setParams(next);
+    } catch (reason) {
+      // A declined permission is a normal outcome, not a failure of the page.
+      setLocationError((reason as Error).message);
+    } finally {
+      setLocating(false);
+    }
+  }
+
   async function more() {
     setLoadingMore(true);
     try {
@@ -88,6 +173,33 @@ export function Browse({ discover = false }: { discover?: boolean }) {
               : `${items.length} ${items.length === 1 ? "property" : "properties"}${cursor ? " and more" : ""}`}
           </span>
           <div className="result-controls">
+            <div className="view-switch" role="group" aria-label="Result view">
+              <button
+                type="button"
+                className={view === "list" ? "active" : ""}
+                aria-pressed={view === "list"}
+                onClick={() => setView("list")}
+              >
+                <List size={15} /> List
+              </button>
+              <button
+                type="button"
+                className={view === "map" ? "active" : ""}
+                aria-pressed={view === "map"}
+                onClick={() => setView("map")}
+              >
+                <MapIcon size={15} /> Map
+              </button>
+            </div>
+            <button
+              type="button"
+              className="button outline nearby"
+              disabled={locating}
+              onClick={() => void searchNearMe()}
+            >
+              <Crosshair size={15} />
+              {locating ? "Finding you…" : "Near me"}
+            </button>
             <PropertyFilters />
             <label className="sort">
               <SlidersHorizontal size={16} />
@@ -114,7 +226,63 @@ export function Browse({ discover = false }: { discover?: boolean }) {
             {error} Check that the API is running, then try again.
           </Notice>
         )}
+        {locationError && <Notice>{locationError}</Notice>}
         {favorites.error && <Notice>{favorites.error}</Notice>}
+        {(areaSearch || nearby) && (
+          <div className="map-area-notice">
+            <span>
+              {nearby
+                ? `Showing properties within ${radius} km of where you are, nearest first.`
+                : "Showing properties inside the map area you searched."}
+            </span>
+            {nearby && (
+              <label className="radius">
+                Distance
+                <select
+                  value={radius}
+                  onChange={(event) => {
+                    const next = new URLSearchParams(params);
+                    next.set("radius_km", event.target.value);
+                    next.delete("cursor");
+                    setParams(next);
+                  }}
+                >
+                  {["1", "2", "5", "10", "25", "50"].map((value) => (
+                    <option key={value} value={value}>
+                      {value} km
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <button type="button" className="text-link" onClick={clearMapArea}>
+              Search everywhere again
+            </button>
+          </div>
+        )}
+        {view === "map" && (
+          <div className="map-panel">
+            <ResultsMap
+              properties={items}
+              selectedId={selected}
+              center={mapCenter}
+              onSelect={(property) => setSelected(property.id)}
+              onRegionChange={(region) => {
+                pendingRegion.current = region;
+                setRegionDirty(true);
+              }}
+            />
+            {regionDirty && (
+              <button
+                type="button"
+                className="button olive search-area"
+                onClick={searchThisArea}
+              >
+                Search this area
+              </button>
+            )}
+          </div>
+        )}
         {busy ? (
           <div className="skeleton-grid">
             {[1, 2, 3, 4].map((i) => (
@@ -129,6 +297,7 @@ export function Browse({ discover = false }: { discover?: boolean }) {
                 property={p}
                 saved={favorites.ids.includes(p.id)}
                 onSave={favorites.toggle}
+                highlighted={p.id === selected}
               />
             ))}
           </div>

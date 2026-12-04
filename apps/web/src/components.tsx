@@ -15,7 +15,7 @@ import {
   Video,
   Bell,
 } from "lucide-react";
-import { api, money, type Property } from "./api";
+import { api, asNumber, money, type Property } from "./api";
 import { hero } from "./demo";
 import { useAuth } from "./auth";
 
@@ -122,6 +122,14 @@ export function Footer() {
         <Link to="/properties?listing_type=rent">Find a rental</Link>
         {user && <Link to="/dashboard/new">List your property</Link>}
         {user && <Link to="/account">Your profile</Link>}
+      </div>
+      <div className="footer-links">
+        <Link to="/help">Help centre</Link>
+        <Link to="/help/fees">Fees and costs</Link>
+        <Link to="/help/verification">Verification</Link>
+        <Link to="/help/safety">Staying safe</Link>
+        <Link to="/help/privacy">Privacy</Link>
+        <Link to="/help/terms">Terms</Link>
       </div>
       <div className="footer-bottom">
         <span>
@@ -249,14 +257,21 @@ export function PropertyCard({
   property: p,
   saved = false,
   onSave,
+  highlighted = false,
 }: {
   property: Property;
   saved?: boolean;
   onSave?: (p: Property) => void;
+  highlighted?: boolean;
 }) {
   const preview = p.id.startsWith("preview");
+  const distance = asNumber(p.distance_km);
+  const extras =
+    typeof p.move_in_total === "number" && p.move_in_total > p.price
+      ? p.move_in_total
+      : null;
   return (
-    <article className="property-card">
+    <article className={`property-card ${highlighted ? "highlighted" : ""}`}>
       <div className="card-image">
         <Link to={preview ? "/properties" : `/properties/${p.slug}`}>
           <img
@@ -302,11 +317,22 @@ export function PropertyCard({
           {money(p.price)}
           {p.rental_period && <span> / {p.rental_period}</span>}
         </div>
+        {extras !== null && (
+          <p className="card-movein">{money(extras)} to move in</p>
+        )}
         <h3>{p.title}</h3>
         <p className="card-location">
           <MapPin size={12} />
           {p.area ? `${p.area}, ` : ""}
           {p.city}
+          {distance !== null && (
+            <span className="card-distance">
+              {" · "}
+              {distance < 1
+                ? `${Math.round(distance * 1000)} m away`
+                : `${distance.toFixed(1)} km away`}
+            </span>
+          )}
         </p>
         <div className="card-stats">
           <span>
