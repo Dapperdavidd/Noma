@@ -10,25 +10,34 @@ use std::{
 pub struct RateLimiter {
     buckets: Mutex<HashMap<(IpAddr, bool), (Instant, u32)>>,
     authentication_limit: u32,
+    write_limit: u32,
 }
 impl Default for RateLimiter {
     fn default() -> Self {
         Self {
             buckets: Mutex::default(),
             authentication_limit: 30,
+            write_limit: 120,
         }
     }
 }
 impl RateLimiter {
-    pub fn from_env() -> Self {
-        let authentication_limit = std::env::var("RATE_LIMIT_AUTH_MAX")
+    fn limit_from_env(name: &str, fallback: u32) -> u32 {
+        std::env::var(name)
             .ok()
             .and_then(|value| value.parse().ok())
-            .filter(|value| (1..=10_000).contains(value))
-            .unwrap_or(30);
+            .filter(|value| (1..=100_000).contains(value))
+            .unwrap_or(fallback)
+    }
+
+    pub fn from_env() -> Self {
         Self {
             buckets: Mutex::default(),
-            authentication_limit,
+            authentication_limit: Self::limit_from_env("RATE_LIMIT_AUTH_MAX", 30),
+            // Requests that change something, per minute, per client address.
+            // An integration suite legitimately exceeds the production value,
+            // so it is configurable rather than compiled in.
+            write_limit: Self::limit_from_env("RATE_LIMIT_WRITE_MAX", 120),
         }
     }
 
@@ -42,7 +51,7 @@ impl RateLimiter {
         let limit = if authentication {
             self.authentication_limit
         } else {
-            120
+            self.write_limit
         };
         let Ok(mut buckets) = self.buckets.lock() else {
             return false;
@@ -173,6 +182,24 @@ mod tests {
         assert!(permissions.contains("geolocation=(self)"));
         assert!(permissions.contains("camera=()"));
         assert!(permissions.contains("microphone=()"));
+    }
+
+    #[test]
+    fn the_write_limit_is_configurable_and_bounded() {
+        // A missing or nonsensical value falls back rather than removing the
+        // limit, and an absurd value is refused.
+        assert_eq!(RateLimiter::limit_from_env("NOMA_UNSET_LIMIT_NAME", 120), 120);
+        let limiter = RateLimiter {
+            buckets: Mutex::default(),
+            authentication_limit: 30,
+            write_limit: 2,
+        };
+        let ip = "10.0.0.1".parse().unwrap();
+        assert!(limiter.allow(ip, false));
+        assert!(limiter.allow(ip, false));
+        assert!(!limiter.allow(ip, false));
+        // The authentication bucket is counted separately.
+        assert!(limiter.allow(ip, true));
     }
 
     #[test]

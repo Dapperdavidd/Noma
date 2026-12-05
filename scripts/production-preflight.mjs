@@ -114,13 +114,65 @@ if (!resend)
     "Resend is not configured; verification and recovery email delivery will be unavailable.",
   );
 
+// Apple Maps. All three settings are needed together: a partial set would let
+// the API try to sign a token and fail at request time instead of at deploy.
+const mapkit = [
+  "APPLE_MAPKIT_KEY_ID",
+  "APPLE_MAPKIT_TEAM_ID",
+  "APPLE_MAPKIT_PRIVATE_KEY",
+];
+const configuredMapkit = mapkit.filter((key) => values.get(key));
+if (configuredMapkit.length && configuredMapkit.length !== mapkit.length)
+  errors.push(
+    "Apple Maps is partially configured; provide the key id, team id and private key together.",
+  );
+if (configuredMapkit.length === mapkit.length) {
+  const key = values.get("APPLE_MAPKIT_PRIVATE_KEY") || "";
+  if (!key.includes("BEGIN PRIVATE KEY"))
+    errors.push(
+      "APPLE_MAPKIT_PRIVATE_KEY must be the contents of the .p8 key, including its BEGIN PRIVATE KEY line.",
+    );
+  const origin = values.get("APPLE_MAPKIT_ORIGIN");
+  if (origin) httpsUrl(origin, "APPLE_MAPKIT_ORIGIN");
+} else if (!configuredMapkit.length) {
+  // A partial set is already an error above; do not also call it unconfigured.
+  warnings.push(
+    "Apple Maps is not configured; maps, address search and map search will be unavailable, and listers will have to type coordinates.",
+  );
+}
+
+// Paid features are deliberately off before launch, so this is a statement of
+// where things stand rather than a problem to fix.
 if (!values.get("PAYSTACK_SECRET_KEY"))
   warnings.push(
-    "Paystack is not configured; paid plans and listing promotion will be unavailable.",
+    "Paystack is not configured, so nothing can be charged. This is the intended state until paid products are approved.",
+  );
+
+// Console settings are optional, but a value outside the accepted range is
+// silently ignored by the API, which is worth catching before deployment.
+for (const [key, min, max] of [
+  ["ADMIN_SECOND_FACTOR_HOURS", 1, 24],
+  ["ADMIN_REAUTH_MINUTES", 1, 240],
+  ["RATE_LIMIT_AUTH_MAX", 1, 100_000],
+  ["RATE_LIMIT_WRITE_MAX", 1, 100_000],
+]) {
+  const raw = values.get(key);
+  if (!raw) continue;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < min || value > max)
+    errors.push(`${key} must be a whole number between ${min} and ${max}.`);
+}
+if (Number(values.get("RATE_LIMIT_WRITE_MAX") || 0) > 5_000)
+  warnings.push(
+    "RATE_LIMIT_WRITE_MAX is very high for production; that value is intended for the integration suite.",
   );
 
 if (values.get("COOKIE_SECURE") && values.get("COOKIE_SECURE") !== "true")
   errors.push("COOKIE_SECURE must be true for production.");
+if (values.get("COOKIE_SECURE") === "false")
+  errors.push(
+    "COOKIE_SECURE=false also disables HSTS and secure cookies; it is for local development only.",
+  );
 
 console.log(`NOMA production preflight: ${file}`);
 for (const message of errors) console.error(`ERROR: ${message}`);

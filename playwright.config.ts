@@ -57,6 +57,9 @@ export default defineConfig({
         COOKIE_SECURE: "false",
         RUST_LOG: "warn",
         RATE_LIMIT_AUTH_MAX: "1000",
+        // The suite makes far more writes per minute from one address than a
+        // real client ever would; production keeps the default.
+        RATE_LIMIT_WRITE_MAX: "10000",
       },
     },
     {
