@@ -30,13 +30,15 @@ async function account(role = "agent") {
   expect(response.status(), await response.text()).toBe(200);
   return { client, email, user: await response.json() };
 }
-const listing = (title: string) => ({
+const listing = (title: string, overrides: Record<string, unknown> = {}) => ({
   title,
   description:
     "A spacious home with plenty of natural light and a private courtyard.",
   listing_type: "sale",
   property_type: "house",
   price: 85000000,
+  agency_fee: 4250000,
+  legal_fee: 2000000,
   bedrooms: 4,
   bathrooms: 4,
   size_sqm: 320,
@@ -44,16 +46,73 @@ const listing = (title: string) => ({
   city_id: "20000000-0000-4000-8000-000000000001",
   area_id: "30000000-0000-4000-8000-000000000001",
   address: "12 Test Street",
+  // A listing cannot be published without a pin, so the fixture carries one.
+  latitude: 6.4412345,
+  longitude: 3.4712345,
   images: [
     "https://images.unsplash.com/photo-1600596542815-ffad4c1539a9?auto=format&fit=crop&w=900&q=80",
   ],
+  ...overrides,
 });
-async function create(client: APIRequestContext, title: string) {
+async function create(
+  client: APIRequestContext,
+  title: string,
+  overrides: Record<string, unknown> = {},
+) {
   const response = await client.post(`${baseURL}/properties`, {
-    data: listing(title),
+    data: listing(title, overrides),
   });
   expect(response.status(), await response.text()).toBe(200);
   return response.json();
+}
+
+/// A time-based one-time password for an administrator's enrolled secret,
+/// computed the same way an authenticator application would.
+function authenticatorCode(secretBase32: string) {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  let bits = "";
+  for (const character of secretBase32.replace(/=+$/, "")) {
+    const index = alphabet.indexOf(character.toUpperCase());
+    expect(index, `invalid base32 character ${character}`).toBeGreaterThan(-1);
+    bits += index.toString(2).padStart(5, "0");
+  }
+  const bytes = Buffer.from(
+    (bits.match(/.{8}/g) || []).map((byte) => parseInt(byte, 2)),
+  );
+  const counter = Buffer.alloc(8);
+  counter.writeUInt32BE(Math.floor(Date.now() / 1000 / 30), 4);
+  const digest = createHmac("sha1", bytes).update(counter).digest();
+  const offset = digest[digest.length - 1] & 0x0f;
+  const code =
+    ((digest[offset] & 0x7f) << 24) |
+    (digest[offset + 1] << 16) |
+    (digest[offset + 2] << 8) |
+    digest[offset + 3];
+  return String(code % 1_000_000).padStart(6, "0");
+}
+
+/// Promote an account to an owner of the private console and get through the
+/// second factor, which the console requires before it answers anything else.
+async function consoleOwner() {
+  const owner = await account("user");
+  databaseCommand(
+    `UPDATE users SET role='admin',is_verified=true WHERE id='${owner.user.id}'`,
+  );
+  databaseCommand(
+    `INSERT INTO admin_members(user_id,level) VALUES('${owner.user.id}','owner')
+     ON CONFLICT (user_id) DO UPDATE SET level='owner',revoked_at=NULL`,
+  );
+  const setup = await owner.client.post(
+    `${baseURL}/console/second-factor/setup`,
+  );
+  expect(setup.status(), await setup.text()).toBe(200);
+  const { secret } = await setup.json();
+  const confirmed = await owner.client.post(
+    `${baseURL}/console/second-factor/confirm`,
+    { data: { code: authenticatorCode(secret) } },
+  );
+  expect(confirmed.status(), await confirmed.text()).toBe(200);
+  return { ...owner, secret };
 }
 
 function databaseCommand(statement: string) {
@@ -179,6 +238,11 @@ test("billing catalog, webhook settlement and benefits are secure and idempotent
   const seeker = await account("user");
   const anonymous = await request.newContext({ baseURL });
 
+  // Paid products ship switched off until their prices and terms are approved,
+  // so this test turns them on to exercise the payment machinery and switches
+  // them back off when it is done.
+  databaseCommand("UPDATE billing_products SET active=true");
+
   const agentCatalog = await (
     await agent.client.get(`${baseURL}/billing/products`)
   ).json();
@@ -264,6 +328,7 @@ test("billing catalog, webhook settlement and benefits are secure and idempotent
     ).status(),
   ).toBe(401);
 
+  databaseCommand("UPDATE billing_products SET active=false");
   await Promise.all([
     agent.client.dispose(),
     seeker.client.dispose(),
@@ -779,6 +844,17 @@ test("a signed-in user can create a rental draft and publish through the browser
     .getByRole("combobox", { name: "Area", exact: true })
     .selectOption({ label: "Lekki Phase 1" });
   await page.getByLabel("Street address").fill("20 Integration Street");
+  // A listing needs a pin before it can be published. Apple Maps is not
+  // configured in this harness, which is exactly the case the manual
+  // coordinate entry exists for: a lister must never be blocked from
+  // publishing because a map provider is unreachable.
+  const latitude = page.getByLabel("Latitude");
+  if (!(await latitude.isVisible()))
+    await page.getByText("Enter coordinates instead").click();
+  await latitude.fill("6.441234");
+  await page.getByLabel("Longitude").fill("3.471234");
+  await page.getByRole("button", { name: "Use these coordinates" }).click();
+  await expect(page.getByText(/Pin placed/)).toBeVisible();
   await page
     .getByLabel("Property image URLs")
     .fill("https://images.unsplash.com/photo-1600596542815-ffad4c1539a9");
@@ -849,9 +925,14 @@ test("agent profiles, amenities, inquiry statuses and administrator boundaries",
       })
     ).status(),
   ).toBe(403);
+  // The console does not confirm its own existence to a non-member: an
+  // ordinary signed-in account is told the resource is not there.
   expect(
-    (await owner.client.get(`${baseURL}/admin/queue/properties`)).status(),
-  ).toBe(403);
+    (await owner.client.get(`${baseURL}/console/queue/properties`)).status(),
+  ).toBe(404);
+  expect((await owner.client.get(`${baseURL}/console/session`)).status()).toBe(
+    404,
+  );
   expect(
     (
       await owner.client.post(`${baseURL}/images/signature`, {
@@ -1114,31 +1195,30 @@ test("completed inspections produce verified agent reviews", async () => {
 });
 
 test("administrator review is audited and verification stays independent", async () => {
-  const administrator = await account();
   const owner = await account();
   const seeker = await account("user");
   if (new URL(database).pathname !== "/noma_test")
     throw new Error(
       "Administrator fixture requires the isolated noma_test database",
     );
+  const administrator = await consoleOwner();
   expect(administrator.user.id).toMatch(/^[0-9a-f-]{36}$/);
-  execFileSync("psql", [
-    database,
-    "-v",
-    "ON_ERROR_STOP=1",
-    "-c",
-    `UPDATE users SET role='admin' WHERE id='${administrator.user.id}'`,
-  ]);
   const metricsResponse = await administrator.client.get(
-    `${baseURL}/admin/metrics`,
+    `${baseURL}/console/metrics`,
   );
   expect(metricsResponse.status()).toBe(200);
-  const metrics = await metricsResponse.json();
-  expect(metrics.total_users).toBeGreaterThanOrEqual(3);
-  expect(metrics.active_users).toBeGreaterThanOrEqual(3);
+  const { metrics, notes } = await metricsResponse.json();
+  expect(metrics.accounts_total).toBeGreaterThanOrEqual(3);
+  expect(metrics.signed_in_accounts).toBeGreaterThanOrEqual(3);
   expect(metrics).toHaveProperty("photos_uploaded_today");
+  // Metric names must say what they count, and the ambiguous one carries a
+  // note rather than being left to be misread as "people using NOMA now".
+  expect(metrics).not.toHaveProperty("active_users");
+  expect(notes.signed_in_accounts).toContain("session");
+  expect(metrics).toHaveProperty("properties_without_pin");
+  expect(metrics).toHaveProperty("properties_unconfirmed_30d");
   const userQueue = await (
-    await administrator.client.get(`${baseURL}/admin/queue/users`)
+    await administrator.client.get(`${baseURL}/console/queue/users`)
   ).json();
   expect(userQueue.data.map((item: any) => item.id)).toEqual(
     expect.arrayContaining([
@@ -1169,7 +1249,7 @@ test("administrator review is audited and verification stays independent", async
     ).status(),
   ).toBe(201);
   const agentQueue = await (
-    await administrator.client.get(`${baseURL}/admin/queue/agents`)
+    await administrator.client.get(`${baseURL}/console/queue/agents`)
   ).json();
   const queuedAgent = agentQueue.data.find(
     (item: any) => item.id === owner.user.id,
@@ -1209,7 +1289,7 @@ test("administrator review is audited and verification stays independent", async
     ).status(),
   ).toBe(400);
   const queue = await (
-    await administrator.client.get(`${baseURL}/admin/queue/reports`)
+    await administrator.client.get(`${baseURL}/console/queue/reports`)
   ).json();
   const queuedReport = queue.data.find(
     (item: any) => item.property_id === property.id,
@@ -1218,24 +1298,29 @@ test("administrator review is audited and verification stays independent", async
   expect(
     (
       await administrator.client.get(
-        `${baseURL}/admin/queue/reports?cursor=broken`,
+        `${baseURL}/console/queue/reports?cursor=broken`,
       )
     ).status(),
   ).toBe(400);
+  // An ordinary account acting directly on a console endpoint is refused and
+  // told nothing about the console.
   expect(
     (
-      await owner.client.patch(`${baseURL}/admin/reports/${queuedReport.id}`, {
-        data: {
-          action: "resolved",
-          reason: "Attempted unauthorized report resolution.",
+      await owner.client.patch(
+        `${baseURL}/console/reports/${queuedReport.id}`,
+        {
+          data: {
+            action: "resolved",
+            reason: "Attempted unauthorized report resolution.",
+          },
         },
-      })
+      )
     ).status(),
-  ).toBe(403);
+  ).toBe(404);
   expect(
     (
       await administrator.client.patch(
-        `${baseURL}/admin/reports/${queuedReport.id}`,
+        `${baseURL}/console/reports/${queuedReport.id}`,
         {
           data: {
             action: "resolved",
@@ -1248,14 +1333,14 @@ test("administrator review is audited and verification stays independent", async
   expect(
     (
       await (
-        await administrator.client.get(`${baseURL}/admin/queue/reports`)
+        await administrator.client.get(`${baseURL}/console/queue/reports`)
       ).json()
     ).data.map((item: any) => item.id),
   ).not.toContain(queuedReport.id);
   expect(
     (
       await administrator.client.post(
-        `${baseURL}/admin/reviews/${owner.user.id}`,
+        `${baseURL}/console/reviews/${owner.user.id}`,
         {
           data: {
             target_type: "agent",
@@ -1267,7 +1352,7 @@ test("administrator review is audited and verification stays independent", async
     ).status(),
   ).toBe(204);
   const reviewedAgentQueue = await (
-    await administrator.client.get(`${baseURL}/admin/queue/agents`)
+    await administrator.client.get(`${baseURL}/console/queue/agents`)
   ).json();
   expect(reviewedAgentQueue.data.map((item: any) => item.id)).not.toContain(
     owner.user.id,
@@ -1331,7 +1416,7 @@ test("administrator review is audited and verification stays independent", async
   expect(
     (
       await administrator.client.post(
-        `${baseURL}/admin/reviews/${property.id}`,
+        `${baseURL}/console/reviews/${property.id}`,
         {
           data: {
             target_type: "property",
@@ -1364,7 +1449,7 @@ test("administrator review is audited and verification stays independent", async
   expect(
     (
       await administrator.client.post(
-        `${baseURL}/admin/reviews/${property.id}`,
+        `${baseURL}/console/reviews/${property.id}`,
         {
           data: {
             target_type: "property",
@@ -1384,22 +1469,22 @@ test("administrator review is audited and verification stays independent", async
   ).toBe(403);
   expect(
     (
-      await owner.client.patch(`${baseURL}/admin/users/${seeker.user.id}`, {
+      await owner.client.patch(`${baseURL}/console/users/${seeker.user.id}`, {
         data: {
           action: "suspend",
           reason: "An unauthorized account moderation attempt.",
         },
       })
     ).status(),
-  ).toBe(403);
+  ).toBe(404);
   expect(
     (
       await administrator.client.patch(
-        `${baseURL}/admin/users/${administrator.user.id}`,
+        `${baseURL}/console/users/${administrator.user.id}`,
         {
           data: {
             action: "suspend",
-            reason: "An administrator cannot suspend the current account.",
+            reason: "An administrator cannot suspend their own account.",
           },
         },
       )
@@ -1408,7 +1493,7 @@ test("administrator review is audited and verification stays independent", async
   expect(
     (
       await administrator.client.patch(
-        `${baseURL}/admin/users/${seeker.user.id}`,
+        `${baseURL}/console/users/${seeker.user.id}`,
         {
           data: {
             action: "suspend",
@@ -1420,7 +1505,7 @@ test("administrator review is audited and verification stays independent", async
   ).toBe(204);
   expect((await seeker.client.get(`${baseURL}/auth/me`)).status()).toBe(401);
   const suspendedUsers = await (
-    await administrator.client.get(`${baseURL}/admin/queue/users`)
+    await administrator.client.get(`${baseURL}/console/queue/users`)
   ).json();
   expect(
     suspendedUsers.data.find((item: any) => item.id === seeker.user.id)
@@ -1429,7 +1514,7 @@ test("administrator review is audited and verification stays independent", async
   expect(
     (
       await administrator.client.patch(
-        `${baseURL}/admin/users/${seeker.user.id}`,
+        `${baseURL}/console/users/${seeker.user.id}`,
         {
           data: {
             action: "reactivate",
@@ -1602,4 +1687,593 @@ test("managed photos are owned, attached once and queued when removed", async ()
   ).toBe(0);
   await owner.client.dispose();
   await other.client.dispose();
+});
+
+test("a published home never exposes its exact location", async () => {
+  const agent = await account();
+  const anonymous = await request.newContext({ baseURL });
+  const property = await create(
+    agent.client,
+    `Pin privacy ${crypto.randomUUID()}`,
+    {
+      property_type: "apartment",
+      listing_type: "rent",
+      rental_period: "year",
+      price: 6000000,
+      service_charge: 500000,
+      caution_deposit: 1000000,
+      agency_fee: null,
+      legal_fee: null,
+      latitude: 6.4412345,
+      longitude: 3.4712345,
+    },
+  );
+  expect(
+    (
+      await agent.client.patch(`${baseURL}/properties/${property.id}/status`, {
+        data: { status: "active" },
+      })
+    ).status(),
+  ).toBe(204);
+
+  const published = await (
+    await anonymous.get(`${baseURL}/properties/${property.slug}`)
+  ).json();
+  // The move-in total is the whole amount, not the headline rent.
+  expect(Number(published.move_in_total)).toBe(7500000);
+  expect(published.location_precision).toBe("approximate");
+  // The precise pin is absent, and the published one is snapped to a coarse
+  // grid so it cannot identify a particular building.
+  expect(published.exact_latitude ?? null).toBeNull();
+  expect(published.exact_longitude ?? null).toBeNull();
+  expect(Number(published.latitude)).toBeCloseTo(6.44, 6);
+  expect(Number(published.longitude)).toBeCloseTo(3.47, 6);
+  expect(Math.abs(Number(published.latitude) - 6.4412345)).toBeLessThan(0.0026);
+
+  // Its own lister still gets the precise pin, which is what they placed.
+  const mine = await (
+    await agent.client.get(`${baseURL}/properties/${property.slug}`)
+  ).json();
+  expect(Number(mine.exact_latitude)).toBeCloseTo(6.441234, 5);
+
+  // A home cannot opt into publishing an exact pin at all.
+  const exact = await agent.client.post(`${baseURL}/properties`, {
+    data: listing("An exact home", {
+      property_type: "house",
+      location_precision: "exact",
+    }),
+  });
+  expect(exact.status()).toBe(400);
+  expect((await exact.json()).error).toContain("approximate");
+
+  // Land may, because nobody lives on it.
+  const land = await agent.client.post(`${baseURL}/properties`, {
+    data: listing("An exact plot of land", {
+      property_type: "land",
+      location_precision: "exact",
+    }),
+  });
+  expect(land.status(), await land.text()).toBe(200);
+
+  await anonymous.dispose();
+  await agent.client.dispose();
+});
+
+test("map and distance searches agree with their own cursors", async () => {
+  const agent = await account();
+  const anonymous = await request.newContext({ baseURL });
+  const tag = `Map search ${crypto.randomUUID()}`;
+  for (const [index, offset] of [0.001, 0.002, 0.003].entries()) {
+    const property = await create(agent.client, `${tag} ${index}`, {
+      latitude: 6.44 + offset,
+      longitude: 3.47 + offset,
+    });
+    await agent.client.patch(`${baseURL}/properties/${property.id}/status`, {
+      data: { status: "active" },
+    });
+  }
+
+  const inside = await (
+    await anonymous.get(
+      `${baseURL}/properties?north=6.5&south=6.4&east=3.5&west=3.4&q=${encodeURIComponent(tag)}`,
+    )
+  ).json();
+  expect(inside.data.length).toBe(3);
+  const elsewhere = await (
+    await anonymous.get(
+      `${baseURL}/properties?north=9.9&south=9.5&east=8.9&west=8.5`,
+    )
+  ).json();
+  expect(elsewhere.data).toEqual([]);
+
+  // A map area needs all four edges, and must not be inside out.
+  expect(
+    (
+      await anonymous.get(`${baseURL}/properties?north=6.5&south=6.4&east=3.5`)
+    ).status(),
+  ).toBe(400);
+  expect(
+    (
+      await anonymous.get(
+        `${baseURL}/properties?north=6.4&south=6.5&east=3.5&west=3.4`,
+      )
+    ).status(),
+  ).toBe(400);
+
+  // Paging a distance-sorted result must return each listing exactly once:
+  // the cursor has to compare the same rounded distance that was returned.
+  const seen: string[] = [];
+  let cursor: string | null = null;
+  for (let page = 0; page < 6; page += 1) {
+    const query = new URLSearchParams({
+      near_latitude: "6.44",
+      near_longitude: "3.47",
+      radius_km: "25",
+      limit: "1",
+      q: tag,
+    });
+    if (cursor) query.set("cursor", cursor);
+    const response = await anonymous.get(`${baseURL}/properties?${query}`);
+    expect(response.status(), await response.text()).toBe(200);
+    const body = await response.json();
+    for (const item of body.data) {
+      expect(item).toHaveProperty("distance_km");
+      seen.push(item.id);
+    }
+    cursor = body.next_cursor;
+    if (!cursor) break;
+  }
+  expect(seen.length).toBe(3);
+  expect(new Set(seen).size).toBe(3);
+
+  expect(
+    (
+      await anonymous.get(
+        `${baseURL}/properties?near_latitude=6.44&near_longitude=3.47&radius_km=0.01`,
+      )
+    ).status(),
+  ).toBe(400);
+  expect(
+    (await anonymous.get(`${baseURL}/properties?near_latitude=6.44`)).status(),
+  ).toBe(400);
+
+  await anonymous.dispose();
+  await agent.client.dispose();
+});
+
+test("publishing requires something a seeker can act on", async () => {
+  const agent = await account();
+  const unmapped = await create(agent.client, `No pin ${crypto.randomUUID()}`, {
+    latitude: null,
+    longitude: null,
+  });
+  const refused = await agent.client.patch(
+    `${baseURL}/properties/${unmapped.id}/status`,
+    { data: { status: "active" } },
+  );
+  expect(refused.status()).toBe(400);
+  expect((await refused.json()).error).toContain("map");
+  await agent.client.dispose();
+});
+
+test("a listing's availability and closure are recorded, not just set", async () => {
+  const agent = await account();
+  const stranger = await account("user");
+  const property = await create(
+    agent.client,
+    `Lifecycle ${crypto.randomUUID()}`,
+  );
+  await agent.client.patch(`${baseURL}/properties/${property.id}/status`, {
+    data: { status: "active" },
+  });
+
+  const confirmed = await agent.client.post(
+    `${baseURL}/properties/${property.id}/availability`,
+  );
+  expect(confirmed.status(), await confirmed.text()).toBe(200);
+  expect((await confirmed.json()).availability_confirmed_at).toBeTruthy();
+  // Only its own lister may vouch for a listing being available.
+  expect(
+    (
+      await stranger.client.post(
+        `${baseURL}/properties/${property.id}/availability`,
+      )
+    ).status(),
+  ).toBe(400);
+
+  // Taking a listing down keeps the reason with the listing.
+  expect(
+    (
+      await agent.client.post(`${baseURL}/properties/${property.id}/closure`, {
+        data: {
+          status: "rented",
+          reason: "Rented after a Saturday inspection",
+        },
+      })
+    ).status(),
+  ).toBe(204);
+  const history = await (
+    await agent.client.get(`${baseURL}/properties/${property.id}/history`)
+  ).json();
+  expect(history.data.length).toBeGreaterThanOrEqual(2);
+  expect(
+    history.data.some((event: any) =>
+      (event.reason || "").includes("Saturday"),
+    ),
+  ).toBe(true);
+  // A listing's history is not public.
+  expect(
+    (
+      await stranger.client.get(`${baseURL}/properties/${property.id}/history`)
+    ).status(),
+  ).toBe(404);
+  await agent.client.dispose();
+  await stranger.client.dispose();
+});
+
+test("console access needs a second factor and keeps levels apart", async () => {
+  const outsider = await account("user");
+  const administrator = await consoleOwner();
+
+  // Without an invitation, nothing about the console is revealed.
+  for (const path of [
+    "/console/session",
+    "/console/metrics",
+    "/console/members",
+    "/console/audit",
+    "/console/queue/property-verifications",
+  ]) {
+    expect(
+      (await outsider.client.get(`${baseURL}${path}`)).status(),
+      `${path} must not confirm the console exists`,
+    ).toBe(404);
+  }
+
+  // A member whose session has not confirmed the second factor is refused.
+  const unconfirmed = await account("user");
+  databaseCommand(
+    `UPDATE users SET role='admin',is_verified=true WHERE id='${unconfirmed.user.id}'`,
+  );
+  databaseCommand(
+    `INSERT INTO admin_members(user_id,level) VALUES('${unconfirmed.user.id}','moderation')
+     ON CONFLICT (user_id) DO UPDATE SET level='moderation',revoked_at=NULL`,
+  );
+  const gated = await unconfirmed.client.get(`${baseURL}/console/metrics`);
+  expect(gated.status()).toBe(403);
+  expect((await gated.json()).error.toLowerCase()).toContain("second factor");
+  // But they can see what the console still needs from them.
+  const session = await (
+    await unconfirmed.client.get(`${baseURL}/console/session`)
+  ).json();
+  expect(session.second_factor_enrolled).toBe(false);
+  expect(session.level).toBe("moderation");
+
+  // An invitation is bound to one address and cannot be claimed by another.
+  const invited = `invited-${crypto.randomUUID()}@example.test`;
+  const invitation = await administrator.client.post(
+    `${baseURL}/console/invitations`,
+    { data: { email: invited, level: "finance", note: "Refunds only" } },
+  );
+  expect(invitation.status(), await invitation.text()).toBe(201);
+  const { token } = await invitation.json();
+  const wrongPerson = await outsider.client.post(
+    `${baseURL}/console/invitations/accept`,
+    { data: { token } },
+  );
+  expect(wrongPerson.status()).toBe(403);
+  expect(
+    (await outsider.client.get(`${baseURL}/console/session`)).status(),
+    "a refused invitation must grant nothing",
+  ).toBe(404);
+
+  // A finance administrator reads money and nothing else.
+  const financeAccount = await request.newContext({
+    baseURL,
+    extraHTTPHeaders: { Origin: origin },
+  });
+  const registered = await financeAccount.post(`${baseURL}/auth/register`, {
+    data: {
+      email: invited,
+      password: "Integration-test-passphrase!",
+      first_name: "Finance",
+      last_name: "Tester",
+      role: "user",
+    },
+  });
+  expect(registered.status(), await registered.text()).toBe(200);
+  const financeUser = await registered.json();
+  databaseCommand(
+    `UPDATE users SET is_verified=true WHERE id='${financeUser.id}'`,
+  );
+  const accepted = await financeAccount.post(
+    `${baseURL}/console/invitations/accept`,
+    { data: { token } },
+  );
+  expect(accepted.status(), await accepted.text()).toBe(200);
+  const setup = await financeAccount.post(
+    `${baseURL}/console/second-factor/setup`,
+  );
+  const { secret } = await setup.json();
+  expect(
+    (
+      await financeAccount.post(`${baseURL}/console/second-factor/confirm`, {
+        data: { code: authenticatorCode(secret) },
+      })
+    ).status(),
+  ).toBe(200);
+
+  expect(
+    (await financeAccount.get(`${baseURL}/console/finance`)).status(),
+  ).toBe(200);
+  expect(
+    (
+      await financeAccount.get(
+        `${baseURL}/console/queue/property-verifications`,
+      )
+    ).status(),
+    "finance must not reach submitted evidence",
+  ).toBe(403);
+  expect(
+    (await financeAccount.get(`${baseURL}/console/members`)).status(),
+    "finance must not manage administrators",
+  ).toBe(403);
+  const ownAudit = await (
+    await financeAccount.get(`${baseURL}/console/audit`)
+  ).json();
+  expect(ownAudit.scope).toBe("own");
+  const fullAudit = await (
+    await administrator.client.get(`${baseURL}/console/audit`)
+  ).json();
+  expect(fullAudit.scope).toBe("all");
+
+  // An owner cannot remove the last owner, including themselves.
+  const selfRevoke = await administrator.client.patch(
+    `${baseURL}/console/members/${administrator.user.id}`,
+    { data: { action: "revoke", reason: "Attempting to remove myself" } },
+  );
+  expect(selfRevoke.status()).toBe(400);
+
+  // Revoking access ends that account's sessions at once.
+  const revoked = await administrator.client.patch(
+    `${baseURL}/console/members/${financeUser.id}`,
+    { data: { action: "revoke", reason: "The engagement has ended" } },
+  );
+  expect(revoked.status(), await revoked.text()).toBe(204);
+  expect((await financeAccount.get(`${baseURL}/auth/me`)).status()).toBe(401);
+
+  await financeAccount.dispose();
+  await outsider.client.dispose();
+  await unconfirmed.client.dispose();
+  await administrator.client.dispose();
+});
+
+test("the administrative record cannot be rewritten through the database", async () => {
+  const administrator = await consoleOwner();
+  const audit = await (
+    await administrator.client.get(`${baseURL}/console/audit`)
+  ).json();
+  expect(audit.data.length).toBeGreaterThanOrEqual(1);
+  expect(audit.data.map((event: any) => event.action)).toContain(
+    "second_factor_enrolled",
+  );
+
+  // The append-only guarantee is enforced by the database, not by the API, so
+  // it holds even for a direct statement with full table rights.
+  for (const statement of [
+    "UPDATE admin_audit_events SET action='nothing happened'",
+    "DELETE FROM admin_audit_events",
+  ]) {
+    let refused = false;
+    try {
+      execFileSync(
+        "psql",
+        [database, "-v", "ON_ERROR_STOP=1", "-c", statement],
+        {
+          encoding: "utf8",
+          stdio: "pipe",
+        },
+      );
+    } catch (error) {
+      refused = String((error as { stderr?: string }).stderr || "").includes(
+        "append-only",
+      );
+    }
+    expect(refused, `${statement} must be refused`).toBe(true);
+  }
+  const after = await (
+    await administrator.client.get(`${baseURL}/console/audit`)
+  ).json();
+  expect(after.data.length).toBe(audit.data.length);
+  await administrator.client.dispose();
+});
+
+test("paid features stay closed until a product is approved", async () => {
+  const agent = await account();
+  // The state the product ships in.
+  databaseCommand("UPDATE billing_products SET active=false");
+  const products = await (
+    await agent.client.get(`${baseURL}/billing/products`)
+  ).json();
+  // A test key is configured in the harness, but no product is active, so
+  // nothing is offered and the reason is stated.
+  expect(products.enabled).toBe(false);
+  expect(products.data).toEqual([]);
+  expect(products.closed_reason).toContain("free");
+
+  const refused = await agent.client.post(`${baseURL}/billing/checkout`, {
+    data: { product_id: "agent_pro_monthly" },
+  });
+  expect(refused.status()).toBe(400);
+  await agent.client.dispose();
+});
+
+test("an inspection meeting point and location sharing stay between its two attendees", async () => {
+  const agent = await account();
+  const seeker = await account("user");
+  const outsider = await account("user");
+  const property = await create(agent.client, `Meeting ${crypto.randomUUID()}`);
+  await agent.client.patch(`${baseURL}/properties/${property.id}/status`, {
+    data: { status: "active" },
+  });
+  const requested = await seeker.client.post(
+    `${baseURL}/properties/${property.id}/inspections`,
+    {
+      data: {
+        proposed_at: new Date(Date.now() + 3600_000).toISOString(),
+        note: "I would like to see this property tomorrow afternoon please.",
+      },
+    },
+  );
+  expect(requested.status(), await requested.text()).toBe(201);
+  const { id: inspection } = await requested.json();
+
+  // Someone who is not attending is told the inspection does not exist.
+  expect(
+    (
+      await outsider.client.get(`${baseURL}/inspections/${inspection}`)
+    ).status(),
+  ).toBe(404);
+  expect(
+    (
+      await outsider.client.get(
+        `${baseURL}/inspections/${inspection}/locations`,
+      )
+    ).status(),
+  ).toBe(404);
+
+  // Only the lister sets the meeting point.
+  expect(
+    (
+      await seeker.client.put(`${baseURL}/inspections/${inspection}/meeting`, {
+        data: { meeting_point: "Wherever I choose" },
+      })
+    ).status(),
+  ).toBe(403);
+  const meeting = await agent.client.put(
+    `${baseURL}/inspections/${inspection}/meeting`,
+    {
+      data: {
+        meeting_point: "The estate gate on Admiralty Way, by the security post",
+        note: "Ask for the caretaker at the gate.",
+        latitude: 6.4415,
+        longitude: 3.4715,
+      },
+    },
+  );
+  expect(meeting.status(), await meeting.text()).toBe(204);
+  const seen = await (
+    await seeker.client.get(`${baseURL}/inspections/${inspection}`)
+  ).json();
+  expect(seen.meeting_point).toContain("Admiralty Way");
+  expect(seen.timeline.length).toBeGreaterThanOrEqual(1);
+  // The meeting point is never part of the public listing.
+  const anonymous = await request.newContext({ baseURL });
+  const publicListing = await (
+    await anonymous.get(`${baseURL}/properties/${property.slug}`)
+  ).json();
+  expect(JSON.stringify(publicListing)).not.toContain("Admiralty Way, by the");
+
+  // Sharing is refused until the inspection is confirmed.
+  expect(
+    (
+      await seeker.client.post(
+        `${baseURL}/inspections/${inspection}/location`,
+        {
+          data: { minutes: 60 },
+        },
+      )
+    ).status(),
+  ).toBe(400);
+  expect(
+    (
+      await agent.client.patch(`${baseURL}/inspections/${inspection}`, {
+        data: { status: "confirmed" },
+      })
+    ).status(),
+  ).toBe(204);
+  const started = await seeker.client.post(
+    `${baseURL}/inspections/${inspection}/location`,
+    { data: { minutes: 600 } },
+  );
+  expect(started.status(), await started.text()).toBe(201);
+  // A request for ten hours is capped, not honoured.
+  expect((await started.json()).minutes).toBe(180);
+
+  expect(
+    (
+      await seeker.client.put(`${baseURL}/inspections/${inspection}/location`, {
+        data: { latitude: 6.4416, longitude: 3.4716 },
+      })
+    ).status(),
+  ).toBe(204);
+  const shares = await (
+    await agent.client.get(`${baseURL}/inspections/${inspection}/locations`)
+  ).json();
+  expect(shares.data.length).toBe(1);
+  expect(Number(shares.data[0].latitude)).toBeCloseTo(6.4416, 4);
+
+  // Stopping erases the position rather than merely hiding it.
+  expect(
+    (
+      await seeker.client.delete(
+        `${baseURL}/inspections/${inspection}/location`,
+      )
+    ).status(),
+  ).toBe(204);
+  const stopped = await (
+    await agent.client.get(`${baseURL}/inspections/${inspection}/locations`)
+  ).json();
+  expect(stopped.data).toEqual([]);
+  expect(
+    databaseCommand(
+      `SELECT count(*) FROM inspection_location_shares
+       WHERE inspection_id='${inspection}' AND latitude IS NOT NULL`,
+    ),
+  ).toBe("0");
+
+  await anonymous.dispose();
+  await agent.client.dispose();
+  await seeker.client.dispose();
+  await outsider.client.dispose();
+});
+
+test("robots rules and the sitemap keep the console out of search results", async () => {
+  const anonymous = await request.newContext({ baseURL: apiOrigin });
+  const robots = await anonymous.get(`${apiOrigin}/robots.txt`);
+  expect(robots.status()).toBe(200);
+  const rules = await robots.text();
+  expect(rules).toContain("Disallow: /console");
+  expect(rules).toContain("Disallow: /api/");
+  expect(rules).toContain("Allow: /properties");
+
+  const sitemap = await anonymous.get(`${apiOrigin}/sitemap.xml`);
+  expect(sitemap.status()).toBe(200);
+  const urls = await sitemap.text();
+  expect(urls).toContain("/help/fees");
+  expect(urls).not.toContain("/console");
+  expect(urls).not.toContain("/dashboard");
+
+  // The security headers the deployed site depends on.
+  const health = await anonymous.get(`${apiOrigin}/health`);
+  const policy = health.headers()["content-security-policy"];
+  expect(policy).toContain("default-src 'self'");
+  expect(policy).toContain("cdn.apple-mapkit.com");
+  expect(policy).toContain("frame-ancestors 'none'");
+  expect(health.headers()["permissions-policy"]).toContain(
+    "geolocation=(self)",
+  );
+  await anonymous.dispose();
+});
+
+test("maps report their configuration honestly", async () => {
+  const anonymous = await request.newContext({ baseURL });
+  const token = await anonymous.get(`${baseURL}/maps/token`);
+  expect(token.status()).toBe(200);
+  const body = await token.json();
+  // No Apple credentials in the test harness, so the API says so instead of
+  // returning something that would silently fail in the browser.
+  expect(body.configured).toBe(false);
+  expect(body.token).toBeUndefined();
+  expect(body.reason).toBeTruthy();
+  await anonymous.dispose();
 });

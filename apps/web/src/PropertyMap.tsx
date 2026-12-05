@@ -298,6 +298,8 @@ export function PinPicker({
   const [searching, setSearching] = useState(false);
   const [described, setDescribed] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
+  const [unavailable, setUnavailable] = useState<string | null>(null);
+  const [manual, setManual] = useState({ latitude: "", longitude: "" });
   const listId = useId();
   change.current = onChange;
 
@@ -308,9 +310,8 @@ export function PinPicker({
       .then((mapkit) => {
         if (cancelled || !container.current) return;
         if (!mapkit) {
-          setError(
-            mapsUnavailableReason() ||
-              "Maps are not available, so a pin cannot be placed here yet.",
+          setUnavailable(
+            mapsUnavailableReason() || "Maps are not available right now.",
           );
           return;
         }
@@ -346,7 +347,7 @@ export function PinPicker({
         setReady(true);
       })
       .catch((reason) => {
-        if (!cancelled) setError((reason as Error).message);
+        if (!cancelled) setUnavailable((reason as Error).message);
       });
     return () => {
       cancelled = true;
@@ -355,6 +356,18 @@ export function PinPicker({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Keep the manual fields showing the current pin, however it was placed.
+  useEffect(() => {
+    setManual(
+      value
+        ? {
+            latitude: value.latitude.toFixed(6),
+            longitude: value.longitude.toFixed(6),
+          }
+        : { latitude: "", longitude: "" },
+    );
+  }, [value?.latitude, value?.longitude]);
 
   useEffect(() => {
     const instance = map.current;
@@ -429,17 +442,25 @@ export function PinPicker({
     }
   }
 
+  // Searching needs Apple Maps; the browser's own location and typed
+  // coordinates do not. When the map cannot load, the ways that still work stay
+  // available and the manual entry opens by itself, so a lister is never
+  // blocked from publishing because a map provider is unreachable.
+  const mapAvailable = !unavailable;
   return (
     <div className="pin-picker">
       <div className="pin-search">
         <label>
-          Find the address on the map
+          {mapAvailable
+            ? "Find the address on the map"
+            : "Find the address (search needs maps, which are unavailable)"}
           <div className="pin-search-row">
             <input
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               placeholder={addressHint || "e.g. 12 Admiralty Way, Lekki"}
               aria-describedby={listId}
+              disabled={!mapAvailable}
               onKeyDown={(event) => {
                 if (event.key === "Enter") {
                   event.preventDefault();
@@ -450,7 +471,7 @@ export function PinPicker({
             <button
               type="button"
               className="button outline"
-              disabled={searching || query.trim().length < 3}
+              disabled={!mapAvailable || searching || query.trim().length < 3}
               onClick={() => void find(query)}
             >
               <SearchIcon size={15} /> {searching ? "Searching…" : "Search"}
@@ -487,12 +508,84 @@ export function PinPicker({
         )}
       </div>
       {error && <Notice>{error}</Notice>}
-      <div
-        ref={container}
-        className="map-canvas pin-canvas"
-        role="application"
-        aria-label="Place the property pin"
-      />
+      {mapAvailable ? (
+        <div
+          ref={container}
+          className="map-canvas pin-canvas"
+          role="application"
+          aria-label="Place the property pin"
+        />
+      ) : (
+        <div className="map-fallback">
+          <MapPin size={20} />
+          <p>{unavailable}</p>
+          <p className="fine-print">
+            You can still place the property using your current location, or by
+            entering its coordinates below.
+          </p>
+        </div>
+      )}
+      <details className="manual-pin" open={!mapAvailable || undefined}>
+        <summary>Enter coordinates instead</summary>
+        <div className="form-row">
+          <label>
+            Latitude
+            <input
+              type="number"
+              step="0.000001"
+              min="-90"
+              max="90"
+              inputMode="decimal"
+              value={manual.latitude}
+              onChange={(event) =>
+                setManual((old) => ({ ...old, latitude: event.target.value }))
+              }
+              placeholder="6.441234"
+            />
+          </label>
+          <label>
+            Longitude
+            <input
+              type="number"
+              step="0.000001"
+              min="-180"
+              max="180"
+              inputMode="decimal"
+              value={manual.longitude}
+              onChange={(event) =>
+                setManual((old) => ({ ...old, longitude: event.target.value }))
+              }
+              placeholder="3.471234"
+            />
+          </label>
+        </div>
+        <button
+          type="button"
+          className="button outline small"
+          onClick={() => {
+            const latitude = Number(manual.latitude);
+            const longitude = Number(manual.longitude);
+            if (
+              !Number.isFinite(latitude) ||
+              !Number.isFinite(longitude) ||
+              Math.abs(latitude) > 90 ||
+              Math.abs(longitude) > 180 ||
+              (latitude === 0 && longitude === 0)
+            ) {
+              setError("Enter a latitude and longitude for the property.");
+              return;
+            }
+            setError("");
+            onChange({ latitude, longitude });
+          }}
+        >
+          Use these coordinates
+        </button>
+        <p className="fine-print">
+          Latitude then longitude, in decimal degrees. Somewhere in Lagos looks
+          like 6.4412, 3.4712.
+        </p>
+      </details>
       <div className="pin-state">
         {value ? (
           <>
@@ -510,8 +603,9 @@ export function PinPicker({
           </>
         ) : (
           <p className="fine-print">
-            Search for the address, press “Use my location”, or tap the map to
-            drop the pin. Drag the pin to adjust it.
+            {mapAvailable
+              ? "Search for the address, press \u201cUse my location\u201d, or tap the map to drop the pin. Drag the pin to adjust it."
+              : "Press \u201cUse my location\u201d while you are at the property, or enter its coordinates."}
           </p>
         )}
       </div>

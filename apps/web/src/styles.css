@@ -609,6 +609,7 @@ footer p {
 }
 .footer-links {
   display: flex;
+  flex-wrap: wrap;
   gap: 30px;
   font-size: 12px;
   align-items: flex-start;
@@ -2256,6 +2257,10 @@ form .amenity-picker input {
   display: flex;
   align-items: center;
   gap: 12px;
+  /* The toolbar grew a view switch and a nearby search, which together are
+     wider than a phone. Wrapping keeps every control reachable instead of
+     pushing the page into a sideways scroll. */
+  flex-wrap: wrap;
 }
 .filter-shell {
   position: relative;
@@ -2385,6 +2390,17 @@ form .amenity-picker input {
   }
   .result-controls {
     gap: 5px;
+  }
+  .result-controls .sort select {
+    max-width: 9.5rem;
+  }
+  .view-switch button {
+    padding: 0.4rem 0.6rem;
+    font-size: 0.82rem;
+  }
+  .result-controls .button.nearby {
+    padding: 0.4rem 0.6rem;
+    font-size: 0.82rem;
   }
   .filter-toggle {
     padding: 9px 10px;
@@ -3605,4 +3621,22 @@ form .amenity-picker input {
 .shared-with-you {
   margin: 0.6rem 0 0;
   font-size: 0.9rem;
+}
+
+.manual-pin {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+  padding: 0.5rem 0.85rem;
+}
+.manual-pin summary {
+  cursor: pointer;
+  font-size: 0.9rem;
+  padding: 0.25rem 0;
+}
+.manual-pin .form-row {
+  margin-top: 0.6rem;
+}
+.manual-pin .button {
+  margin-bottom: 0.5rem;
 }

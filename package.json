@@ -11,7 +11,8 @@
     "test": "playwright test",
     "preflight": "node scripts/production-preflight.mjs",
     "format": "prettier --write \"apps/web/src/**/*.{ts,tsx,css}\" tests playwright.config.ts",
-    "format:check": "prettier --check \"apps/web/src/**/*.{ts,tsx,css}\" tests playwright.config.ts"
+    "format:check": "prettier --check \"apps/web/src/**/*.{ts,tsx,css}\" tests playwright.config.ts",
+    "check:mobile": "node scripts/mobile-overflow-check.mjs http://localhost:5174 / /properties /discover /help /help/fees /help/verification /help/inspections /help/safety /help/privacy /help/terms /login /join /console"
   },
   "devDependencies": {
     "@playwright/test": "^1.63.0",
