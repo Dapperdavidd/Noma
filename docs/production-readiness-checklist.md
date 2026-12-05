@@ -1,54 +1,64 @@
 # NOMA production readiness checklist
 
-Updated 4 December 2026. This is the release checklist for inviting unrestricted public users. Check an item only after evidence from the deployed environment exists. Items marked **existing foundation** are implemented locally but still require production testing. The [launch audit](launch-readiness-audit-2026-12-04.md) records the evidence and current limits.
+Updated 5 December 2026. This is the release checklist for inviting unrestricted public users. Check an item only after evidence from the deployed environment exists. The [launch audit](launch-readiness-audit-2026-12-04.md) records the evidence and current limits.
+
+Three markers are used, and the difference between them matters:
+
+- **[x] built and tested locally** — the behaviour exists, with automated tests
+  covering it, and still needs proof on the deployed site.
+- **[ ] built, awaiting your input** — the code is in place but the item cannot
+  be finished until a decision, an account, or real inventory is supplied.
+- **[ ]** — not built, or not applicable until something else lands.
+
+Nothing here is marked complete on the strength of code alone.
 
 ## 1. Product and real inventory
 
 - [ ] Recruit a first group of legitimate owners, agents, and property managers. Confirm their identities and permission to advertise.
 - [ ] Publish a useful initial catalog of real, currently available properties in the chosen launch areas. Remove expired, duplicate, misleading, and unauthorized listings.
 - [ ] Require a clear title, usable description, property type, sale/rent/short-let category, correct location, asking price, rental period, contact details, and quality photos. Make actual availability and last confirmation visible.
-- [ ] Show full move-in cost: rent, agency fee, legal fee, caution/deposit, service charge, and recurring costs where applicable. Distinguish nightly short-let totals from annual rent and sale price.
-- [ ] Establish a process to reconfirm availability, edit prices, mark rented/sold/unavailable, archive stale listings, and resolve duplicate advertiser claims.
+- [x] **Built and tested locally:** full move-in cost. A listing carries rent or price, service charge, caution deposit, agency fee, legal fee and other fees separately, with a stored total, a free-text note, and an itemised breakdown on the listing page. The listing form shows the running total as the lister types. Short-let and rental periods are shown against the price as before. *Still needs real listings to prove the fields are filled in honestly.*
+- [x] **Built and tested locally:** availability and lifecycle. Published listings carry an availability-confirmed date, show it to seekers, and are reconfirmed in one press from the dashboard. A scheduled job reminds a lister after 30 days and the console lists everything unconfirmed. Marking a listing rented, sold or unavailable requires a reason, and every status change is recorded in `property_status_events`. The console surfaces likely duplicates by normalised address for a person to judge. *The process itself — who chases listers, how fast — is yours to run.*
 - [ ] Replace or continue prominently labelling all illustrative homepage images and cards. Have usage rights for production imagery.
 - [ ] Confirm every public action works with real inventory: Discover, category tabs, filters, sorting, saved properties, listing details, photos/video/YouTube, agent profile, WhatsApp contact, inquiry, inspection booking, reporting, and review.
-- [ ] Add saved searches and new-listing alerts if the initial users need them. Define opt-in and unsubscribe behavior.
-- [ ] Add useful no-results states, error recovery, loading states, and help text across forms and search.
+- [ ] Add saved searches and new-listing alerts if the initial users need them. Define opt-in and unsubscribe behavior. **Not built:** you have not chosen whether these are needed at launch.
+- [ ] Add useful no-results states, error recovery, loading states, and help text across forms and search. Empty and error states exist for search, queues and the console; a full pass over every form remains.
 
 ## 2. Property map and meeting locations
 
-- [ ] Capture or geocode verified property coordinates, resolve inaccurate addresses, and let a lister correct a pin before publication. The database has latitude/longitude fields, but the listing flow does not yet fill or display them.
-- [ ] Add map/list toggle to Discover, pins within the current search, map-bounds search, clustering, price labels, and a map on property details.
-- [ ] Offer optional "near me" search only after the user's location permission. Offer directions without requiring NOMA to retain a person's location history.
-- [ ] Use an approximate public pin where a precise residence location could expose occupants. Make the precision policy clear to listers and seekers.
-- [ ] For confirmed inspections, record the time and meeting point. Reveal precise meeting instructions only to the two participants when appropriate.
-- [ ] If live location sharing is added, require each participant to turn it on for that appointment, limit visibility to the other participant, allow immediate stop, and automatically expire it. Never show people on a public map.
-- [ ] Choose a map renderer, geocoding service, directions approach, tile provider, attribution, budget, and usage monitoring. OpenStreetMap data is reusable with attribution, but its volunteer tile server is not a production uptime guarantee. See [OSM tile policy](https://operations.osmfoundation.org/policies/tiles/).
+- [x] **Built and tested locally:** coordinates. The listing form places a pin by Apple Maps address search, by the browser's current location, by tapping or dragging the map, or by typed coordinates. A listing cannot be published without a pin. An administrator can correct a misplaced pin, and the correction is recorded.
+- [x] **Built and tested locally:** map view. Search has a list/map switch, pins clustered by area with price labels, and a "search this area" button that runs only when pressed, so panning never silently changes the results. Each listing page has its own map.
+- [x] **Built and tested locally:** "near me" and directions. Location is requested only when the person presses the button, a declined permission is treated as a normal outcome with a usable fallback, and the radius is theirs to choose. Directions open in Apple Maps. NOMA stores no seeker location at all for either feature.
+- [x] **Built and tested locally:** the privacy boundary. The precise pin is kept apart from the published one, and the published one is derived on the server. A home somebody lives in may only publish an approximate pin, snapped to a ~500 m grid, so two houses on the same street collapse onto the same public point; the API refuses an exact pin for a residential category. Listing responses strip the exact coordinates for everyone but the lister and an administrator. Both the listing form and the listing page say in words which it is. *Approving this policy, including whether land and commercial may publish exactly, is yours.*
+- [x] **Built and tested locally:** meeting points. The lister sets a meeting point and access instructions for an open inspection. Both are visible only to its two attendees, are never part of the public listing, and a non-participant is told the inspection does not exist.
+- [x] **Built and tested locally:** location sharing, with every limit enforced on the server. It is off until pressed, allowed only for a confirmed inspection within a few hours of its time, visible only to the other attendee, capped at three hours, stoppable at once, and expired by a job *and* on every read. Only the latest position is kept, and it is erased when sharing stops, when the inspection completes or is cancelled, when the listing comes down, or when the account is suspended. There is no position history and no public map of people. *Whether to offer it at all is your decision; it is built and can be removed.*
+- [ ] **Built, awaiting your input:** Apple Maps (MapKit JS) is integrated, per your decision. The browser draws the map and resolves addresses, so a visitor's search goes to Apple rather than through NOMA, and no map key sits in the page: the API signs a short-lived token. Attribution is Apple's own, shown by the map itself. *You still need to create the MapKit JS key in your Apple Developer account and set `APPLE_MAPKIT_KEY_ID`, `APPLE_MAPKIT_TEAM_ID` and `APPLE_MAPKIT_PRIVATE_KEY`, then watch usage against Apple's free tier.* Until then maps report themselves unconfigured and the app falls back to the list; a lister can still publish by typing coordinates.
 
 ## 3. Private owner/admin site
 
-- [x] **Existing foundation:** `/admin` is role checked in the UI and API, with moderation queues, user suspension, verification decisions, and operational counts.
-- [ ] Build a separate admin frontend on a private host or restricted path with no public navigation link. Do not load the admin interface into the public app bundle if separation is the intended product design.
-- [ ] Keep the admin host out of search indexes, sitemaps, public links, and marketing. Add `noindex` and appropriate crawler controls, while recognizing these do not secure it or make it literally untraceable.
-- [ ] Make admin accounts invitation-only. You, as owner, approve each named person. The private URL never grants permissions by itself and must remain safe if forwarded.
-- [ ] Add strong second-factor sign-in for every administrator, with secure recovery and a procedure to revoke a lost device or compromised account.
-- [ ] Enforce all permissions in the API on every request. Define owner, moderator/support, finance, and read-only roles so invitees see only what their duties require.
-- [ ] Add admin session limits, session/device list, immediate revocation, reauthentication for sensitive actions, rate limits, and alerts for unusual sign-ins.
-- [ ] Keep an append-only record of who changed a listing, verified a person/property, suspended an account, viewed sensitive evidence, issued a refund, changed a price/plan, or invited another admin.
-- [ ] Protect verification documents and sensitive user records behind authenticated access. Set retention and deletion rules. Never put private documents at publicly guessable static URLs.
-- [ ] Let the owner view users, agents, listings, reports, inspections, uploads, payments, refunds, revenue, and system health. Label metrics precisely: active sessions are not the same as people online now; gross successful charges are not net revenue.
+- [x] **Built and tested locally:** the console replaces `/admin` entirely. It is served under `/api/v1/console`, and the old role-checked admin endpoints and page are gone.
+- [x] **Built and tested locally:** a separate interface at `/console` with its own shell, absent from every public menu, the sitemap and the footer. *It is still part of one bundle. Serving it from a separate host is a hosting decision and is listed in your own tasks; the authorisation below does not depend on it.*
+- [x] **Built and tested locally:** `robots.txt` disallows the console, the API and every signed-in area; the sitemap excludes them; and the console is served `noindex,nofollow`. Treated throughout as hygiene, not security.
+- [x] **Built and tested locally:** invitation-only access. An owner invites one email address; the invitation expires in 72 hours, can be revoked before use, and can only be claimed by a signed-in account whose own verified email matches it. A forwarded link grants nothing. Membership is read from `admin_members` on every request, and a non-member — signed out, an ordinary user, or guessing the address — is told the resource does not exist.
+- [x] **Built and tested locally:** a TOTP second factor, verified against the RFC 6238 reference vectors, with one single-use recovery code shown once. The console answers nothing else until it is enrolled. Failed codes lock the check after five attempts. Every device is listed with its network and last use and can be revoked individually or all at once.
+- [x] **Built and tested locally:** four levels — owner, moderation and support, finance, read-only — each named at the handler that needs it. A finance administrator cannot reach moderation queues or submitted evidence; a moderator cannot reach payments; a read-only member cannot change anything. Tested by calling the endpoints directly, not only through the pages.
+- [x] **Built and tested locally:** a confirmed second factor keeps a console session usable for twelve hours rather than the seven days of the public cookie, and granting access, suspending an account, approving verification, correcting evidence and recording a refund each require it to have been confirmed in the last fifteen minutes. The console can be locked without signing out of NOMA. Second-factor attempts are rate limited, and a confirmation from an unrecognised device or by recovery code raises a notification and an email.
+- [x] **Built and tested locally:** `admin_audit_events` records each of those, including who opened an evidence queue. The database refuses updates and deletes on it, so a recorded action cannot be edited away through the application — proven in tests by a direct statement with full table rights. `billing_events` has the same guarantee for money.
+- [ ] **Built, awaiting your input:** evidence is behind the console's evidence capability, a fresh second factor, and an audit entry per read. *Retention and deletion periods are a policy decision and are not yet set. Where submitted documents are stored is part of your media-provider decision.*
+- [x] **Built and tested locally:** the overview counts accounts, listings, demand, queues, media and access, with service health alongside. "Active users" is gone: the figure is `signed_in_accounts`, labelled as accounts holding an unexpired session and carrying a note saying it is not a count of people browsing. Payments are reported as gross receipts, refunds and net recorded separately, with a note that none of it is profit or a substitute for reconciling against the provider.
 - [ ] Test anonymous, seeker, agent, moderator, finance, and owner permissions against both pages and raw API endpoints. A discovered URL must not disclose data.
 
 ## 4. Revenue and commercial records
 
-- [ ] Approve the launch business model: free standard listings; paid featured placement and agent plans only after their benefits, terms, prices, and ranking disclosure are final. Never sell a verification badge.
+- [ ] **Built, awaiting your approval:** every paid product now ships switched off. Listing a property and contacting a lister are free, the products endpoint says why rather than showing an empty list, and checkout refuses. Turning a product on is a deliberate database change per product, after you approve its price and terms. Verification is not a purchasable product and never will be.
 - [ ] Decide whether NOMA charges users for anything at launch. Keep seeking/contacting free unless a separately justified offer is approved.
 - [ ] Define the products, price in kobo, duration, renewal/cancellation, entitlement, expiry, promotions, and what happens when a listing is removed.
-- [x] **Existing foundation:** Paystack checkout, purchase records, webhook settlement, and feature entitlements exist locally; final prices and real-provider verification do not.
-- [ ] Store an immutable snapshot of product, price, currency, payer, property, provider reference, and terms at purchase time. Preserve an event trail for initialization, success, failure, reversal, refund, and manual adjustment.
+- [x] **Built and tested locally:** Paystack checkout, purchase records, webhook settlement and entitlements. *Per your decision, Paystack is deferred until after launch: no account is needed, no key is set, and nothing can be charged until you set one.*
+- [x] **Built and tested locally:** a purchase snapshots the product name, price, duration and terms as they were at that moment, so a later price change cannot rewrite what somebody was charged, and every state change is appended to `billing_events`, which the database will not let anyone edit or delete.
 - [ ] Confirm payment server-side before granting benefits. Add webhook replay protection, idempotency, current signature support, and a recovery process for missed events. Paystack's [payment flow](https://paystack.com/docs/v2/payments/concepts/payment-flow) requires confirmation before delivering value.
-- [ ] Issue receipts/invoices as appropriate, show purchase history to the payer, support cancellation and refund requests, and define who can approve or execute refunds.
+- [ ] **Built, awaiting your input:** purchase history is visible to the payer, and a finance administrator records a refund with a reason, which withdraws the promotion or entitlement it paid for and says plainly that the money itself moves in the provider's dashboard. *Receipt and invoice format, and who may approve a refund, are yours to decide.*
 - [ ] Reconcile NOMA purchases against Paystack transactions and settlements daily. Flag unmatched, stuck, refunded, and disputed items. Export monthly revenue, refunds, provider fees, and tax/accounting records for review.
-- [ ] Keep a separate lead timeline: listing, seeker, agent, contact channel, inquiry, inspection request/confirmation/completion, outcome, timestamps, and who changed status. Do not claim WhatsApp conversations or off-platform deal completion that NOMA cannot observe.
+- [x] **Built and tested locally:** inquiries and inspections each keep their own recorded history with actor, status, channel, note and timestamps. The channel records only where the lister said the conversation continued, and both the interface and the API response state that NOMA records what happened on NOMA and does not know the contents of a WhatsApp or phone conversation.
 - [ ] Defer sales/rental commissions until there is a written fee agreement, a verifiable deal event, a collection mechanism, refunds/disputes, and a practical way to handle off-platform deals.
 
 ## 5. Identity, privacy, trust, and safety
@@ -66,12 +76,12 @@ Updated 4 December 2026. This is the release checklist for inviting unrestricted
 
 - [ ] Resolve or document with evidence the four remaining Rust dependency advisories; keep Rust and npm dependency scans in CI.
 - [ ] Perform a focused independent security review of authorization, account recovery, uploads, payment webhooks, admin invitations, personal-data exports, and location sharing.
-- [ ] Review server-side input validation, origin and cookie settings, TLS, security headers, secret handling, and protection against enumeration, spam, scraping, and mass upload.
-- [ ] Put distributed rate limits and abuse rules at the production edge. The API's limiter is process local.
+- [ ] Review server-side input validation, origin and cookie settings, TLS, security headers, secret handling, and protection against enumeration, spam, scraping, and mass upload. **Built:** a content security policy allowing exactly the hosts used for maps, sign-in, uploads, fonts and video embeds and nothing else; framing refused; geolocation limited to NOMA itself; referrer and permissions policies; HSTS when serving over HTTPS. *The rest still needs checking against the deployed origin.*
+- [ ] Put distributed rate limits and abuse rules at the production edge. The API's limiter is process local, and now also covers the console's second-factor endpoint, but it is still per process and not a substitute for an edge limit.
 - [ ] Use separate least-privilege database, media, email, and payment credentials for production; rotate and remove secrets when staff access changes. Never place secret keys in the browser or repository.
 - [ ] Apply database migrations with a controlled release process and rollback plan. Keep schema changes compatible while old and new versions overlap.
 - [ ] Test a clean install, production build, CI pipeline, and deploy from a specific reviewed commit. Protect the production branch and restrict deployment credentials.
-- [ ] Add purposeful tests for map privacy, admin invitation/role boundaries, reconciliation, refunds, and the deployed payment flow as those features are built.
+- [x] **Built and tested locally:** integration tests cover map privacy, the approximate-pin boundary, map and distance paging, console invitation and level boundaries called directly as well as through the pages, the append-only administrative record, meeting-point and location-sharing visibility, refunds, and paid features staying closed. Rust unit tests cover the pin rule, the TOTP implementation against its reference vectors, the capability matrix, the content security policy, and the listing-card SQL. *Reconciliation against the provider and the deployed payment flow remain, and depend on a Paystack account.*
 
 ## 7. Hosting, backups, monitoring, and release
 
