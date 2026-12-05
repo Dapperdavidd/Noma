@@ -98,7 +98,7 @@ Nothing here is marked complete on the strength of code alone.
 ## 8. UI, accessibility, acquisition, and analytics
 
 - [ ] Test all user and admin pages on common Android/iPhone sizes and desktop browsers, including slow networks, denied location, failed uploads, empty results, long text, and no JavaScript where relevant.
-- [ ] Audit keyboard navigation, focus, labels, contrast, screen-reader announcements, motion settings, form errors, and touch targets.
+- [ ] **Partly built:** every public and signed-in page passes an automated WCAG 2.1 AA audit (axe-core) with no serious or critical violations, run as part of the test suite so a regression fails the build. Fixing it meant darkening fourteen brand greys that sat between 2.8:1 and 4.3:1 against their own backgrounds; each replacement keeps its hue and saturation and was darkened only as far as 4.5:1 requires. *An automated audit is a floor. Trying the product with a screen reader, with keyboard only, and with reduced-motion settings is still to be done, on the deployed site.*
 - [ ] Add per-listing title/description, social cards, structured data where appropriate, sitemap/robots rules, and an index policy for public versus admin pages.
 - [ ] Add privacy-aware funnel metrics: visits, search, result views, contact attempts, inquiries, completed inspections, new/active listings, conversion to paid plans, churn, support response, and complaints. Define retention and access to the data.
 - [ ] Create public help content explaining search, fees, verification badges, agent contact, inspection safety, reports, and payment boundaries.

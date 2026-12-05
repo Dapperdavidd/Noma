@@ -6,7 +6,7 @@
   font-weight: 400;
   --olive: #42482c;
   --cream: #f7f6f1;
-  --muted: #777c78;
+  --muted: #6c716d;
   --line: #dedfd5;
 }
 * {
@@ -271,7 +271,7 @@ button {
 }
 .search-bar label > span {
   font-size: 10px;
-  color: #858881;
+  color: #6d706a;
 }
 .search-bar .location-input {
   flex: 2;
@@ -454,7 +454,7 @@ button {
   display: flex;
   align-items: center;
   gap: 5px;
-  color: #7b807c;
+  color: #6d726e;
   margin-bottom: 20px;
 }
 .card-stats {
@@ -474,7 +474,7 @@ button {
   height: 13px;
 }
 .sample-note {
-  color: #858a80;
+  color: #6c7168;
   font-size: 10px;
   margin: 16px 0 0;
 }
@@ -549,7 +549,7 @@ button {
 }
 .neighborhoods .section-heading > p {
   font-size: 12px;
-  color: #7a8076;
+  color: #6c7168;
   margin: 0;
 }
 .city-grid {
@@ -604,7 +604,7 @@ footer .logo {
 }
 footer p {
   font-size: 12px;
-  color: #7b8175;
+  color: #676c62;
   margin-top: 20px;
 }
 .footer-links {
@@ -622,7 +622,7 @@ footer p {
   width: 100%;
   padding-top: 20px;
   font-size: 10px;
-  color: #888d81;
+  color: #676c61;
 }
 .green-dot {
   width: 6px;
@@ -661,7 +661,7 @@ footer p {
   border-color: #d9ddcd;
 }
 .compact .search-tabs button {
-  color: #66704e;
+  color: #5c6545;
 }
 .compact .search-tabs .active {
   background: var(--olive);
@@ -673,7 +673,7 @@ footer p {
 .field-help {
   display: block;
   margin-top: 7px;
-  color: #777d70;
+  color: #6b7164;
   font-size: 12px;
   font-weight: 400;
 }
@@ -683,7 +683,7 @@ footer p {
   justify-content: space-between;
   margin: 35px 0 25px;
   font-size: 13px;
-  color: #747b6e;
+  color: #6b7165;
 }
 .sort {
   display: flex;
@@ -713,7 +713,7 @@ footer p {
   font-size: 14px;
   max-width: 510px;
   margin: 0 auto 26px;
-  color: #7a8170;
+  color: #6b7162;
 }
 .load-more {
   display: flex;
@@ -802,7 +802,7 @@ textarea {
 .auth-switch {
   font-size: 12px;
   margin-top: 25px;
-  color: #7f8578;
+  color: #6c7166;
 }
 .auth-switch a {
   text-decoration: underline;
@@ -1234,7 +1234,7 @@ textarea {
   display: block;
 }
 .review-grid article > small {
-  color: #858a80;
+  color: #6c7168;
   margin-top: 4px;
 }
 .review-grid dl {
@@ -1302,7 +1302,7 @@ textarea {
 }
 .fine-print {
   font-size: 10px;
-  color: #909681;
+  color: #6c725f;
   line-height: 1.6;
   margin: 16px 0 0;
 }
@@ -1339,7 +1339,7 @@ textarea {
 }
 .metrics span {
   font-size: 12px;
-  color: #818875;
+  color: #676d5b;
 }
 .metrics strong {
   font: 36px Manrope;
@@ -1428,7 +1428,7 @@ textarea {
 }
 .listing-form h2 {
   font-size: 18px;
-  color: #8c957a;
+  color: #6a7259;
   letter-spacing: 0;
   margin-bottom: 28px;
 }
@@ -1448,7 +1448,7 @@ textarea {
 .intro {
   font-size: 20px;
   max-width: 650px;
-  color: #77806b;
+  color: #6a725f;
 }
 .discover > img {
   width: 100%;
@@ -1463,7 +1463,7 @@ textarea {
   gap: 80px;
 }
 .discover-grid p {
-  color: #77806b;
+  color: #6a725f;
   font-size: 15px;
 }
 @media (min-width: 1550px) {
@@ -2141,7 +2141,7 @@ form .upload-zone input {
 }
 form .upload-zone span {
   font-size: 10px;
-  color: #879175;
+  color: #656d57;
 }
 .listing-image-previews {
   display: grid;

@@ -12,9 +12,11 @@
     "preflight": "node scripts/production-preflight.mjs",
     "format": "prettier --write \"apps/web/src/**/*.{ts,tsx,css}\" tests playwright.config.ts",
     "format:check": "prettier --check \"apps/web/src/**/*.{ts,tsx,css}\" tests playwright.config.ts",
-    "check:mobile": "node scripts/mobile-overflow-check.mjs http://localhost:5174 / /properties /discover /help /help/fees /help/verification /help/inspections /help/safety /help/privacy /help/terms /login /join /console"
+    "check:mobile": "node scripts/mobile-overflow-check.mjs http://localhost:5174 / /properties /discover /help /help/fees /help/verification /help/inspections /help/safety /help/privacy /help/terms /login /join /console",
+    "test:a11y": "playwright test tests/a11y.spec.ts"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@playwright/test": "^1.63.0",
     "prettier": "^3.9.9"
   }
