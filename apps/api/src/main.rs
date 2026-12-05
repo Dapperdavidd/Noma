@@ -1,6 +1,7 @@
 mod agents;
 mod auth;
 mod billing;
+mod bootstrap;
 mod community;
 mod console;
 mod email;
@@ -87,6 +88,9 @@ async fn main() -> std::io::Result<()> {
         .run(&pool)
         .await
         .expect("Database migrations failed");
+    // A fresh database has no administrators, so the console would have no way
+    // in. This grants owner access once, to a named existing account.
+    bootstrap::run(&pool).await;
     auth::spawn_session_cleanup(pool.clone());
     maintenance::spawn(pool.clone(), email::EmailClient::from_env());
     let origins = web_origins();

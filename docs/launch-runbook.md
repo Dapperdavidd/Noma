@@ -5,9 +5,33 @@
 1. Create a private production environment file from `.env.example`. Do not copy development database credentials.
 2. Run `npm run preflight -- /absolute/path/to/production.env --strict`. The command reports setting names only and never prints their values.
 3. Confirm the production Google client includes the exact public HTTPS origin.
-4. Keep Paystack in test mode until the product owner approves prices, refund handling and customer support. Register `/api/v1/billing/webhooks/paystack` only on the final HTTPS origin.
+4. Leave `PAYSTACK_SECRET_KEY` unset. Paid products ship switched off, so nothing can be charged, and the products endpoint tells customers that listing and contact are free. Set a key and activate a product only after its price, duration, benefit, cancellation and refund terms are approved. Register `/api/v1/billing/webhooks/paystack` only on the final HTTPS origin.
 5. Verify a Resend sending domain before inviting users outside the account that owns the Resend project.
-6. Create the first administrator through an audited database operation after that person registers. Public registration cannot create administrators.
+6. Create the MapKit JS key in the Apple Developer portal and set `APPLE_MAPKIT_KEY_ID`, `APPLE_MAPKIT_TEAM_ID` and `APPLE_MAPKIT_PRIVATE_KEY` (the contents of the `.p8` file). Until they are set the app says maps are unavailable and falls back to the list; a lister can still publish by typing coordinates. Preflight refuses a partial set.
+
+## Creating the first console owner
+
+A fresh database has no administrators, and the console grants access only to a
+member of `admin_members`, so there is deliberately no way in through the public
+site. Do this once:
+
+1. Register normally on the deployed site with the address that will own NOMA,
+   and verify the email.
+2. Set `CONSOLE_OWNER_EMAIL` to that address and restart the API once. The log
+   will say whether it granted access, could not find the account, or found the
+   address unverified.
+3. Open `/console`. It will ask you to enrol an authenticator app and will show
+   a recovery code once — store it in a password manager, not in this
+   repository and not in a chat.
+4. Remove `CONSOLE_OWNER_EMAIL` and restart.
+
+The setting is ignored as soon as an active owner exists, so it cannot later be
+used to add an owner or take an existing one over. Every other administrator is
+created by an owner inviting a named email address from `/console/administrators`.
+Verified behaviour: with no setting nothing is granted; an unverified account is
+refused; a verified account becomes an owner with the grant written to the
+administrative record; and pointing the setting at a different account once an
+owner exists does nothing.
 
 ## Database and backup gate
 
@@ -34,7 +58,13 @@
 - Send an inquiry and an inspection request from a second disposable account; confirm both in-app notifications.
 - Confirm Google sign-in on the exact public origin.
 - In Paystack test mode, purchase a featured placement and confirm one webhook activates it once.
-- Confirm non-admin accounts receive HTTP 403 from admin endpoints.
+- Confirm a signed-out visitor, an ordinary account and an agent account all receive HTTP 404 — not 403 — from `/api/v1/console/session` and `/api/v1/console/metrics`, called directly rather than through the pages. The console must not confirm its own existence.
+- Open the console as owner, confirm the second factor, then check that locking it closes the console without signing you out of NOMA.
+- Invite a second administrator at a level below owner and confirm they cannot reach what that level excludes.
+- Place a listing pin by address search, confirm the public listing shows an approximate pin for a home, and confirm the exact coordinates are absent from the public API response.
+- Check `robots.txt` disallows `/console`, that `sitemap.xml` excludes it, and that the console page is served `noindex`.
+- Confirm a `Content-Security-Policy` header is present on the public origin and that maps, Google sign-in, uploads and video embeds all still work under it.
+- Run `npm run check:mobile` against the deployed origin to confirm no page scrolls sideways on a phone.
 - Close the disposable accounts and confirm their sessions stop working.
 
 ## Monitoring and response
