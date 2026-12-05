@@ -60,6 +60,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: npm ci
       - run: npx playwright install --with-deps chromium
+      # Runs the marketplace suite and the WCAG 2.1 AA audit together.
       - run: npm test
       - uses: actions/upload-artifact@v7
         if: failure()
