@@ -128,7 +128,7 @@ pub fn spawn(pool: PgPool, email: EmailClient) {
                 Err(error) => tracing::warn!(%error, "Expiring location shares failed"),
             }
             // Once an hour.
-            if ticks % 60 == 0 {
+            if ticks.is_multiple_of(60) {
                 match remind_unconfirmed_listings(&pool, &email).await {
                     Ok(reminded) if reminded > 0 => {
                         tracing::info!(reminded, "Listing confirmation reminders sent")

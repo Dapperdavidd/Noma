@@ -84,7 +84,8 @@ pub fn security_headers(transport_security: bool) -> Vec<(&'static str, String)>
     // Apple serves MapKit JS from its own hosts and runs part of it in a web
     // worker created from a blob, so both are allowed explicitly rather than by
     // relaxing the whole policy.
-    const APPLE: &str = "https://cdn.apple-mapkit.com https://*.apple-mapkit.com https://*.apple.com";
+    const APPLE: &str =
+        "https://cdn.apple-mapkit.com https://*.apple-mapkit.com https://*.apple.com";
     const GOOGLE: &str = "https://accounts.google.com";
 
     let policy = [
@@ -125,7 +126,10 @@ pub fn security_headers(transport_security: bool) -> Vec<(&'static str, String)>
             "Permissions-Policy",
             "geolocation=(self), camera=(), microphone=(), payment=(), usb=()".to_owned(),
         ),
-        ("Cross-Origin-Opener-Policy", "same-origin-allow-popups".to_owned()),
+        (
+            "Cross-Origin-Opener-Policy",
+            "same-origin-allow-popups".to_owned(),
+        ),
         ("Cache-Control", "no-store".to_owned()),
     ];
     if transport_security {
@@ -188,7 +192,10 @@ mod tests {
     fn the_write_limit_is_configurable_and_bounded() {
         // A missing or nonsensical value falls back rather than removing the
         // limit, and an absurd value is refused.
-        assert_eq!(RateLimiter::limit_from_env("NOMA_UNSET_LIMIT_NAME", 120), 120);
+        assert_eq!(
+            RateLimiter::limit_from_env("NOMA_UNSET_LIMIT_NAME", 120),
+            120
+        );
         let limiter = RateLimiter {
             buckets: Mutex::default(),
             authentication_limit: 30,

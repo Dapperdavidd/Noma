@@ -89,12 +89,7 @@ impl EmailClient {
         .await
     }
 
-    pub async fn admin_invitation(
-        &self,
-        to: &str,
-        token: &str,
-        level: &str,
-    ) -> Result<(), String> {
+    pub async fn admin_invitation(&self, to: &str, token: &str, level: &str) -> Result<(), String> {
         let link = format!("{}/console/accept?token={}", self.app_url, token);
         self.send(
             to,

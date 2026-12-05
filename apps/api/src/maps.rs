@@ -143,15 +143,14 @@ pub async fn token() -> Result<HttpResponse, ApiError> {
     let expires = issued + TOKEN_MINUTES * 60;
     let mut header = jsonwebtoken::Header::new(jsonwebtoken::Algorithm::ES256);
     header.kid = Some(key.key_id.clone());
-    let encoding = jsonwebtoken::EncodingKey::from_ec_pem(key.private_key.as_bytes()).map_err(
-        |error| {
+    let encoding =
+        jsonwebtoken::EncodingKey::from_ec_pem(key.private_key.as_bytes()).map_err(|error| {
             tracing::error!(%error, "Apple MapKit private key could not be read");
             ApiError(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "Maps are temporarily unavailable",
             )
-        },
-    )?;
+        })?;
     let token = jsonwebtoken::encode(
         &header,
         &Claims {
@@ -240,7 +239,10 @@ mod tests {
     #[test]
     fn unknown_precision_values_are_treated_as_approximate() {
         let pin = Pin::new(6.428_123, 3.421_988).unwrap();
-        assert_eq!(pin.published("something-else"), pin.published("approximate"));
+        assert_eq!(
+            pin.published("something-else"),
+            pin.published("approximate")
+        );
         assert!(valid_precision("exact"));
         assert!(valid_precision("approximate"));
         assert!(!valid_precision("precise"));

@@ -216,10 +216,7 @@ pub async fn require_fresh(
 ) -> Result<Admin, ApiError> {
     let admin = require(req, pool, capability).await?;
     if Utc::now() - admin.second_factor_at >= reauthentication_window() {
-        return Err(ApiError(
-            StatusCode::FORBIDDEN,
-            REAUTHENTICATION_REQUIRED,
-        ));
+        return Err(ApiError(StatusCode::FORBIDDEN, REAUTHENTICATION_REQUIRED));
     }
     Ok(admin)
 }

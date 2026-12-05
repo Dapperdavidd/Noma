@@ -22,8 +22,10 @@ pub fn encode_base32(bytes: &[u8]) -> String {
     for chunk in bytes.chunks(5) {
         let mut buffer = [0u8; 5];
         buffer[..chunk.len()].copy_from_slice(chunk);
-        let bits = u64::from_be_bytes([0, 0, 0, buffer[0], buffer[1], buffer[2], buffer[3], buffer[4]]);
-        let characters = (chunk.len() * 8 + 4) / 5;
+        let bits = u64::from_be_bytes([
+            0, 0, 0, buffer[0], buffer[1], buffer[2], buffer[3], buffer[4],
+        ]);
+        let characters = (chunk.len() * 8).div_ceil(5);
         for index in 0..characters {
             let shift = 35 - index * 5;
             encoded.push(ALPHABET[((bits >> shift) & 0x1f) as usize] as char);

@@ -216,7 +216,7 @@ impl Listing {
         if self
             .fees()
             .iter()
-            .any(|amount| amount.is_some_and(|value| value < 0 || value > MAX_AMOUNT))
+            .any(|amount| amount.is_some_and(|value| !(0..=MAX_AMOUNT).contains(&value)))
         {
             return Err(bad("Fees and deposits cannot be negative"));
         }
@@ -233,9 +233,7 @@ impl Listing {
             if available < today - chrono::Duration::days(365)
                 || available > today + chrono::Duration::days(730)
             {
-                return Err(bad(
-                    "Choose an availability date within the next two years",
-                ));
+                return Err(bad("Choose an availability date within the next two years"));
             }
         }
         if !crate::maps::valid_precision(&self.location_precision) {

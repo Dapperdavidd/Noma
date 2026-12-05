@@ -4,7 +4,10 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-actix-web = "4"
+# Default features are declined so the HTTP/2 implementation (and its `h2`
+# advisory surface) is not compiled in. NOMA is served behind a proxy that
+# terminates HTTP/2 and TLS and speaks HTTP/1.1 to this process.
+actix-web = { version = "4", default-features = false, features = ["macros", "cookies", "compress-gzip", "compress-brotli"] }
 actix-cors = "0.7"
 actix-files = "0.7"
 serde = { version = "1", features = ["derive"] }

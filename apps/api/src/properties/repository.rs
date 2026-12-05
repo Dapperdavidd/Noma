@@ -95,10 +95,11 @@ pub async fn search(pool: &PgPool, query: &Search) -> Result<Value, ApiError> {
     let limit = query.limit.unwrap_or(20).clamp(1, 50);
     let nearby = query.nearby()?;
     let bounds = query.bounds()?;
-    let sort = query
-        .sort
-        .as_deref()
-        .unwrap_or(if nearby.is_some() { "distance" } else { "newest" });
+    let sort = query.sort.as_deref().unwrap_or(if nearby.is_some() {
+        "distance"
+    } else {
+        "newest"
+    });
     if !["newest", "price_asc", "price_desc", "featured", "distance"].contains(&sort) {
         return Err(bad("Invalid sort order"));
     }
@@ -144,7 +145,9 @@ pub async fn search(pool: &PgPool, query: &Search) -> Result<Value, ApiError> {
         return Err(bad("Invalid bedroom range"));
     }
     let mut qb: QueryBuilder<Postgres> = match nearby {
-        Some((latitude, longitude, _)) => QueryBuilder::new(card_with_distance(latitude, longitude)),
+        Some((latitude, longitude, _)) => {
+            QueryBuilder::new(card_with_distance(latitude, longitude))
+        }
         None => QueryBuilder::new(CARD.to_owned()),
     };
     qb.push(" WHERE p.status='active'");
@@ -610,23 +613,20 @@ pub async fn save(
     // Changing the precision without touching the pin must still change what is
     // published, so the published pin is always recomputed from the precise pin
     // on record by the same code that owns the rule.
-    let stored: Option<(Option<f64>, Option<f64>)> = sqlx::query_as(
-        "SELECT latitude::float8,longitude::float8 FROM properties WHERE id=$1",
-    )
-    .bind(id)
-    .fetch_optional(&mut *tx)
-    .await?;
+    let stored: Option<(Option<f64>, Option<f64>)> =
+        sqlx::query_as("SELECT latitude::float8,longitude::float8 FROM properties WHERE id=$1")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
     if let Some((Some(latitude), Some(longitude))) = stored {
         let (public_latitude, public_longitude) =
             crate::maps::Pin::new(latitude, longitude)?.published(&body.location_precision);
-        sqlx::query(
-            "UPDATE properties SET public_latitude=$1,public_longitude=$2 WHERE id=$3",
-        )
-        .bind(public_latitude)
-        .bind(public_longitude)
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
+        sqlx::query("UPDATE properties SET public_latitude=$1,public_longitude=$2 WHERE id=$3")
+            .bind(public_latitude)
+            .bind(public_longitude)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
     }
     sqlx::query("DELETE FROM property_images WHERE property_id=$1")
         .bind(id)
@@ -764,9 +764,7 @@ pub async fn transition(
             return Err(bad("Add at least one photo before publishing"));
         }
         if !mapped {
-            return Err(bad(
-                "Place the property on the map before publishing it",
-            ));
+            return Err(bad("Place the property on the map before publishing it"));
         }
     }
     sqlx::query(
@@ -826,9 +824,8 @@ pub async fn confirm_availability(
     .bind(user.role == "admin")
     .fetch_optional(pool)
     .await?;
-    let confirmed = confirmed.ok_or_else(|| {
-        bad("Only the lister can confirm a published listing is still available")
-    })?;
+    let confirmed = confirmed
+        .ok_or_else(|| bad("Only the lister can confirm a published listing is still available"))?;
     Ok(json!({"availability_confirmed_at": confirmed.0}))
 }
 
@@ -957,7 +954,10 @@ mod tests {
     fn the_card_selects_a_projection_from_the_properties_table() {
         assert!(CARD.starts_with("SELECT jsonb_build_object("));
         assert!(CARD.contains(" FROM properties p JOIN cities c"));
-        assert!(CARD.trim_end().ends_with("LEFT JOIN areas a ON a.id=p.area_id"));
+        assert!(
+            CARD.trim_end()
+                .ends_with("LEFT JOIN areas a ON a.id=p.area_id")
+        );
     }
 
     #[test]

@@ -151,10 +151,11 @@ async fn main() -> std::io::Result<()> {
                 }
             })
             .wrap(
-                security::security_headers(transport_security).into_iter().fold(
-                    DefaultHeaders::new(),
-                    |headers, (name, value)| headers.add((name, value)),
-                ),
+                security::security_headers(transport_security)
+                    .into_iter()
+                    .fold(DefaultHeaders::new(), |headers, (name, value)| {
+                        headers.add((name, value))
+                    }),
             )
             .wrap(
                 actix_cors::Cors::default()
@@ -247,9 +248,8 @@ async fn main() -> std::io::Result<()> {
                             .default_handler(fn_service(move |request: ServiceRequest| {
                                 let index = index.clone();
                                 async move {
-                                    let pool = request
-                                        .app_data::<web::Data<sqlx::PgPool>>()
-                                        .cloned();
+                                    let pool =
+                                        request.app_data::<web::Data<sqlx::PgPool>>().cloned();
                                     let path = request.path().to_owned();
                                     let html = seo::wants_html(request.request());
                                     let (request, _) = request.into_parts();

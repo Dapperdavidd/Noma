@@ -473,9 +473,7 @@ pub async fn review(
     if changed.rows_affected() == 0 {
         return Err(bad("The item is unavailable for this action"));
     }
-    if body.target_type == "property"
-        && matches!(body.action.as_str(), "suspend" | "restore")
-    {
+    if body.target_type == "property" && matches!(body.action.as_str(), "suspend" | "restore") {
         sqlx::query(
             "INSERT INTO property_status_events(id,property_id,actor_id,from_status,to_status,reason)
              SELECT $1,$2,$3,CASE WHEN $4='suspend' THEN 'active' ELSE 'suspended' END,
@@ -711,7 +709,9 @@ pub async fn correct_pin(
 ) -> Result<HttpResponse, ApiError> {
     let admin = access::require(&req, &pool, Capability::Moderate).await?;
     if !(5..=500).contains(&body.reason.trim().len()) {
-        return Err(bad("Record a reason of 5–500 characters for this correction"));
+        return Err(bad(
+            "Record a reason of 5–500 characters for this correction",
+        ));
     }
     let pin = crate::maps::Pin::new(body.latitude, body.longitude)?;
     let mut tx = pool.begin().await?;
@@ -841,12 +841,10 @@ pub async fn record_refund(
     .bind(*id)
     .execute(&mut *tx)
     .await?;
-    sqlx::query(
-        "DELETE FROM billing_entitlements WHERE purchase_id=$1",
-    )
-    .bind(*id)
-    .execute(&mut *tx)
-    .await?;
+    sqlx::query("DELETE FROM billing_entitlements WHERE purchase_id=$1")
+        .bind(*id)
+        .execute(&mut *tx)
+        .await?;
     access::record(
         &mut *tx,
         &admin,

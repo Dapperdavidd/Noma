@@ -165,9 +165,8 @@ pub async fn listing_preview(pool: &PgPool, slug: &str) -> Option<Preview> {
         Option<String>,
         bool,
     );
-    let row: Option<Row> =
-        sqlx::query_as(
-            "SELECT p.title,p.description,p.move_in_total,p.rental_period,p.listing_type,
+    let row: Option<Row> = sqlx::query_as(
+        "SELECT p.title,p.description,p.move_in_total,p.rental_period,p.listing_type,
                     p.property_type,c.name,a.name,
                     (SELECT url FROM property_images i WHERE i.property_id=p.id
                      ORDER BY i.is_cover DESC,i.position LIMIT 1),
@@ -176,12 +175,12 @@ pub async fn listing_preview(pool: &PgPool, slug: &str) -> Option<Preview> {
              JOIN cities c ON c.id=p.city_id
              LEFT JOIN areas a ON a.id=p.area_id
              WHERE p.slug=$1 AND p.status='active'",
-        )
-        .bind(slug)
-        .fetch_optional(pool)
-        .await
-        .ok()
-        .flatten();
+    )
+    .bind(slug)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten();
     let (
         title,
         description,
@@ -400,7 +399,9 @@ mod tests {
     #[test]
     fn previews_carry_a_canonical_url_and_a_large_image_card() {
         let html = apply_preview(shell(), &preview());
-        assert!(html.contains("rel=\"canonical\" href=\"https://noma.example/properties/a-flat-1\""));
+        assert!(
+            html.contains("rel=\"canonical\" href=\"https://noma.example/properties/a-flat-1\"")
+        );
         assert!(html.contains("twitter:card\" content=\"summary_large_image"));
         assert!(html.contains("og:image\" content=\"https://images.example/cover.jpg"));
     }
@@ -436,7 +437,13 @@ mod tests {
         ] {
             assert!(private_area(path), "{path} should be private");
         }
-        for path in ["/", "/properties", "/properties/a-flat-1", "/discover", "/help"] {
+        for path in [
+            "/",
+            "/properties",
+            "/properties/a-flat-1",
+            "/discover",
+            "/help",
+        ] {
             assert!(!private_area(path), "{path} should be public");
         }
         // A public path that merely starts with the same letters is not private.
@@ -453,7 +460,8 @@ mod tests {
 
     #[test]
     fn descriptions_are_shortened_on_a_word_boundary() {
-        let long = "A very spacious and bright apartment with a generous balcony overlooking the lagoon";
+        let long =
+            "A very spacious and bright apartment with a generous balcony overlooking the lagoon";
         let short = single_line(long, 30);
         assert!(short.chars().count() <= 30);
         assert!(short.ends_with('…'));

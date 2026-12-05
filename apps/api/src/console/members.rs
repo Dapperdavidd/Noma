@@ -116,10 +116,12 @@ pub async fn change_member(
                 .bind(*id)
                 .execute(&mut *tx)
                 .await?;
-            sqlx::query("UPDATE users SET role='user',updated_at=now() WHERE id=$1 AND role='admin'")
-                .bind(*id)
-                .execute(&mut *tx)
-                .await?;
+            sqlx::query(
+                "UPDATE users SET role='user',updated_at=now() WHERE id=$1 AND role='admin'",
+            )
+            .bind(*id)
+            .execute(&mut *tx)
+            .await?;
         }
         "restore" => {
             if revoked_at.is_none() {
@@ -248,7 +250,9 @@ pub async fn invite(
     let admin = access::require_fresh(&req, &pool, Capability::ManageAdmins).await?;
     let email = body.email.trim().to_lowercase();
     if !email.contains('@') || email.len() > 254 || email.len() < 3 {
-        return Err(bad("Enter the email address of the person you are inviting"));
+        return Err(bad(
+            "Enter the email address of the person you are inviting",
+        ));
     }
     let level = Level::parse(&body.level).ok_or_else(|| bad("Choose a valid access level"))?;
     let note = body
@@ -307,7 +311,10 @@ pub async fn invite(
     .await?;
     tx.commit().await?;
 
-    let delivered = match email_client.admin_invitation(&email, &token, level.as_str()).await {
+    let delivered = match email_client
+        .admin_invitation(&email, &token, level.as_str())
+        .await
+    {
         Ok(()) => true,
         Err(error) => {
             tracing::warn!(%error, invitation=%id, "Administrator invitation email was not delivered");

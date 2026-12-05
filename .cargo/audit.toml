@@ -1,0 +1,35 @@
+# Advisories accepted for NOMA, each with the reason and the evidence behind it.
+# Reviewed 5 December 2026. See docs/dependency-advisories.md.
+#
+# An advisory is listed here only when it has been shown not to be reachable in
+# this build, or when no upgrade exists and the exposure is mitigated. Anything
+# not listed fails the audit, which is the point of keeping the list short.
+
+[advisories]
+ignore = [
+    # cookie 0.16.2 — private cookie nonces can repeat across a fork.
+    # NOMA never uses actix-web's signed or private cookie jars: the session
+    # cookie holds a random token whose SHA-256 hash is the primary key in
+    # `sessions`, so no cookie value is encrypted by this crate. The API also
+    # never forks. actix-web 4.x pins cookie 0.16, so no upgrade is available
+    # without leaving actix-web 4.
+    "RUSTSEC-2026-0594",
+
+    # libsqlite3-sys 0.30.1 — SQLite CVE via the C library.
+    # Not compiled. sqlx is declared with `default-features = false` and only
+    # the postgres driver enabled, so this appears in Cargo.lock as an optional
+    # dependency of a feature that is off. `cargo tree -i libsqlite3-sys`
+    # prints "nothing to print".
+    "RUSTSEC-2026-0459",
+
+    # rsa 0.9.10 — Marvin attack timing side channel.
+    # Not compiled, for the same reason: it belongs to sqlx's MySQL driver,
+    # which is not enabled. `cargo tree -i rsa` prints "nothing to print".
+    "RUSTSEC-2023-0071",
+
+    # chrono 0.4.45 — unmaintained.
+    # A maintenance warning, not a vulnerability. chrono is used directly for
+    # timestamps and intervals. Replacing it with `jiff` or `time` is tracked
+    # as ordinary maintenance work, not a release blocker.
+    "RUSTSEC-2026-0543",
+]
