@@ -9,6 +9,19 @@ pub struct EmailClient {
     app_url: String,
 }
 
+/// One saved-search alert, named rather than passed as a row of positional
+/// strings that are easy to transpose.
+pub struct SavedSearchAlert<'a> {
+    pub search_name: &'a str,
+    pub summary: &'a str,
+    /// Title, price and path for each listing to name in the email.
+    pub listings: &'a [(String, String, String)],
+    /// How many further matches there are beyond the ones listed.
+    pub more: usize,
+    pub search_path: &'a str,
+    pub unsubscribe_token: &'a str,
+}
+
 #[derive(Serialize)]
 struct Message<'a> {
     from: &'a str,
@@ -103,6 +116,73 @@ impl EmailClient {
         .await
     }
 
+    /// New listings matching a saved search.
+    ///
+    /// Carries a one-click link that stops this search's alerts without signing
+    /// in, because an unsubscribe that demands a password is not one. Listing
+    /// titles come from people, so every one is escaped.
+    pub async fn saved_search(&self, to: &str, alert: &SavedSearchAlert<'_>) -> Result<(), String> {
+        let SavedSearchAlert {
+            search_name,
+            summary,
+            listings,
+            more,
+            search_path,
+            unsubscribe_token,
+        } = *alert;
+        let subject = if listings.len() == 1 {
+            format!("1 new property for \u{201c}{search_name}\u{201d}")
+        } else {
+            format!(
+                "{} new properties for \u{201c}{search_name}\u{201d}",
+                listings.len() + more
+            )
+        };
+        let items: String = listings
+            .iter()
+            .map(|(title, price, path)| {
+                format!(
+                    "<li><a href=\"{}{}\">{}</a> \u{2014} {}</li>",
+                    escape_html(&self.app_url),
+                    escape_html(path),
+                    escape_html(title),
+                    escape_html(price)
+                )
+            })
+            .collect();
+        let remainder = if more > 0 {
+            format!("<p>And {more} more.</p>")
+        } else {
+            String::new()
+        };
+        let stop = format!(
+            "{}/saved-searches/unsubscribe?token={}",
+            self.app_url,
+            urlencode(unsubscribe_token)
+        );
+        self.send(
+            to,
+            &subject,
+            format!(
+                "<h1>New for \u{201c}{}\u{201d}</h1>\
+                 <p>You asked to hear about {}.</p>\
+                 <ul>{}</ul>{}\
+                 <p><a href=\"{}{}\">See all matches on NOMA</a></p>\
+                 <p style=\"font-size:12px;color:#555\">\
+                 <a href=\"{}\">Stop alerts for this search</a>, \
+                 or manage every saved search from your NOMA account.</p>",
+                escape_html(search_name),
+                escape_html(summary),
+                items,
+                remainder,
+                escape_html(&self.app_url),
+                escape_html(search_path),
+                escape_html(&stop)
+            ),
+        )
+        .await
+    }
+
     pub async fn activity(
         &self,
         to: &str,
@@ -124,6 +204,21 @@ impl EmailClient {
         )
         .await
     }
+}
+
+/// Percent-encode a value for use in a query string. Unsubscribe tokens are
+/// generated from an alphabet that needs no encoding, but a link in an email is
+/// the last place to rely on that staying true.
+fn urlencode(value: &str) -> String {
+    value
+        .bytes()
+        .map(|byte| match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (byte as char).to_string()
+            }
+            other => format!("%{other:02X}"),
+        })
+        .collect()
 }
 
 fn escape_html(value: &str) -> String {

@@ -138,7 +138,7 @@ pub struct Preview {
     pub structured_data: String,
 }
 
-fn naira(kobo_free_amount: i64) -> String {
+pub(crate) fn naira(kobo_free_amount: i64) -> String {
     // Listing prices are stored in whole naira, not kobo.
     let mut digits = kobo_free_amount.to_string();
     let mut grouped = String::new();

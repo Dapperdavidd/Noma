@@ -882,6 +882,52 @@ pub async fn payment_events(
     Ok(HttpResponse::Ok().json(json!({"data": data})))
 }
 
+/// Run the saved-search alert pass now.
+///
+/// It runs on a timer anyway. This exists because "the alerts have not gone
+/// out" is a thing an operator needs to be able to act on at the moment they
+/// notice it, rather than wait an hour to see whether the timer fixes itself.
+/// It is idempotent: each search advances its own watermark, so running it
+/// twice does not send anything twice.
+pub async fn run_saved_search_alerts(
+    req: HttpRequest,
+    pool: web::Data<PgPool>,
+) -> Result<HttpResponse, ApiError> {
+    // Sending mail to people is a moderation-level action, and a fresh second
+    // factor is required because it reaches outside NOMA.
+    let admin = access::require_fresh(&req, &pool, Capability::Moderate).await?;
+    let email = crate::email::EmailClient::from_env();
+    // "Run now" means now: every enabled search is checked, not only those
+    // whose own interval happens to have elapsed. Repeating it is harmless
+    // because each search only ever reports what is newer than its watermark.
+    let alerted = crate::maintenance::send_saved_search_alerts(
+        pool.get_ref(),
+        &email,
+        crate::saved_searches::Cadence::Ignore,
+    )
+    .await
+    .map_err(|error| {
+        tracing::error!(%error, "A requested saved-search alert pass failed");
+        ApiError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "The alert pass could not be completed",
+        )
+    })?;
+    access::record(
+        pool.get_ref(),
+        &admin,
+        "saved_search_alerts_run",
+        "maintenance",
+        None,
+        json!({"searches_alerted": alerted}),
+    )
+    .await?;
+    Ok(HttpResponse::Ok().json(json!({
+        "searches_alerted": alerted,
+        "note": "Each saved search advances its own watermark, so running this again will not repeat an alert.",
+    })))
+}
+
 /// Service health as the console sees it.
 pub async fn health(req: HttpRequest, pool: web::Data<PgPool>) -> Result<HttpResponse, ApiError> {
     access::require(&req, &pool, Capability::ViewOperations).await?;

@@ -15,6 +15,7 @@ import { Detail } from "./pages/Detail";
 import { Dashboard } from "./pages/Dashboard";
 import { ListingForm } from "./pages/ListingForm";
 import { Saved } from "./pages/Saved";
+import { SavedSearches, UnsubscribeSavedSearch } from "./pages/SavedSearches";
 import { Discover } from "./pages/Discover";
 import { PublicAgentProfile } from "./pages/PublicAgentProfile";
 import { Notifications } from "./pages/Notifications";
@@ -54,6 +55,34 @@ export default function App() {
         <Route path="/reset-password" element={<ResetPassword />} />
         <Route path="/verify-email" element={<VerifyEmail />} />
         <Route path="/discover" element={<Discover />} />
+        <Route
+          path="/saved-searches"
+          element={
+            <>
+              <Header />
+              <Protected>
+                <main className="section">
+                  <SavedSearches />
+                </main>
+              </Protected>
+              <Footer />
+            </>
+          }
+        />
+        {/* Not protected: an unsubscribe link from an email has to work
+            without signing in, or it is not an unsubscribe link. */}
+        <Route
+          path="/saved-searches/unsubscribe"
+          element={
+            <>
+              <Header />
+              <main className="section">
+                <UnsubscribeSavedSearch />
+              </main>
+              <Footer />
+            </>
+          }
+        />
         <Route
           path="/notifications"
           element={

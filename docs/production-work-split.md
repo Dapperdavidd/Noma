@@ -19,6 +19,12 @@ proof on a deployed site. In short:
   administrator pin correction. A home publishes only an approximate pin; the
   exact one never leaves the server for the public. Address search is optional
   and proxied by the API, so its key stays on the server.
+- **Saved searches with new-listing alerts.** Opt-in per search, hourly,
+  daily or weekly, starting from when the search was saved rather than
+  replaying the catalogue. One-click unsubscribe from the email without
+  signing in, a separate account-wide email switch, and in-app notifications
+  either way. Matching reuses the public search builder, so alerts cannot
+  drift from what the site finds.
 - **The private console**, replacing `/admin`. Invitation-only named
   accounts, four access levels enforced per request, a TOTP second factor
   with a recovery code, twelve-hour console sessions, fifteen-minute

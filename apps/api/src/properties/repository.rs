@@ -34,7 +34,8 @@ macro_rules! card_projection {
 'location_precision',p.location_precision,\
 'available_from',p.available_from,\
 'availability_confirmed_at',p.availability_confirmed_at,\
-'created_at',p.created_at,'city',c.name,'state',s.name,'area',a.name,\
+'created_at',p.created_at,'published_at',p.published_at,\
+'city',c.name,'state',s.name,'area',a.name,\
 'cover_image',(SELECT url FROM property_images WHERE property_id=p.id ORDER BY is_cover DESC,position LIMIT 1)\
 )"
     };
@@ -185,6 +186,9 @@ pub async fn search(pool: &PgPool, query: &Search) -> Result<Value, ApiError> {
         qb.push(" AND (p.available_from IS NULL OR p.available_from<=")
             .push_bind(v)
             .push(")");
+    }
+    if let Some(v) = query.published_after {
+        qb.push(" AND p.published_at>").push_bind(v);
     }
     if query.mapped == Some(true) || bounds.is_some() || nearby.is_some() {
         qb.push(" AND p.public_latitude IS NOT NULL");

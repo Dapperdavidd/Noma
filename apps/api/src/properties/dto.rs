@@ -1,38 +1,76 @@
 use crate::error::{ApiError, bad};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
-#[derive(Deserialize, Default)]
+/// `Serialize` so a saved search can be stored as the same set of filters the
+/// public search endpoint accepts, and read back through the same builder.
+/// Absent filters are skipped so stored filters contain only what was chosen.
+#[derive(Deserialize, Serialize, Default)]
+#[serde(default)]
 pub struct Search {
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub q: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub listing_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub property_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub state_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub city_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub area_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub min_price: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub max_price: Option<i64>,
     /// Filters on the whole amount needed to move in, not the headline price.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub max_move_in: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub min_bedrooms: Option<i16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub max_bedrooms: Option<i16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub amenities: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub media: Option<String>,
     /// Only listings available on or before this date.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub available_by: Option<chrono::NaiveDate>,
     /// Map bounds: the visible rectangle, as sent by the map component.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub north: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub south: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub east: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub west: Option<f64>,
     /// "Near me": a point and a radius in kilometres.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub near_latitude: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub near_longitude: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub radius_km: Option<f64>,
     /// Ask only for listings that can be drawn on a map.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub mapped: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub sort: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub cursor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub limit: Option<i64>,
+    /// Only listings published after this moment.
+    ///
+    /// Not accepted from a query string: it exists so the saved-search alert
+    /// pass can ask "what is new since I last looked?" through the very same
+    /// filter builder the public search uses, which is what keeps an alert's
+    /// idea of a match identical to the site's.
+    #[serde(skip)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub published_after: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 impl Search {

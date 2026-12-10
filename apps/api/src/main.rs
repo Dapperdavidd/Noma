@@ -18,6 +18,7 @@ mod pagination;
 mod properties;
 mod property_verification;
 mod reports;
+mod saved_searches;
 mod security;
 mod seo;
 mod totp;
@@ -225,6 +226,7 @@ async fn main() -> std::io::Result<()> {
                     .configure(properties::routes)
                     .configure(property_verification::routes)
                     .configure(reports::routes)
+                    .configure(saved_searches::routes)
                     .configure(community::routes)
                     .configure(images::routes)
                     .configure(inspections::routes)

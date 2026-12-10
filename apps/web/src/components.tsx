@@ -121,6 +121,7 @@ export function Footer() {
         <Link to="/discover">Discover properties</Link>
         <Link to="/properties?listing_type=rent">Find a rental</Link>
         {user && <Link to="/dashboard/new">List your property</Link>}
+        {user && <Link to="/saved-searches">Saved searches</Link>}
         {user && <Link to="/account">Your profile</Link>}
       </div>
       <div className="footer-links">

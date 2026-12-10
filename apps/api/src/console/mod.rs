@@ -65,6 +65,10 @@ pub fn routes(cfg: &mut web::ServiceConfig) {
         // Operations.
         .route("/console/metrics", web::get().to(operations::metrics))
         .route("/console/health", web::get().to(operations::health))
+        .route(
+            "/console/maintenance/saved-search-alerts",
+            web::post().to(operations::run_saved_search_alerts),
+        )
         .route("/console/queue/{kind}", web::get().to(operations::queue))
         .route("/console/duplicates", web::get().to(operations::duplicates))
         .route("/console/reviews/{id}", web::post().to(operations::review))

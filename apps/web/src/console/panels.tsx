@@ -184,7 +184,55 @@ function HealthStrip({ health }: { health: Health }) {
           {relative(String(health.queues.oldest_open_report))}.
         </p>
       )}
+      <SavedSearchAlerts upkeep={health.upkeep} />
     </section>
+  );
+}
+
+/// Saved-search alerts run on a timer. This shows whether they are moving and
+/// lets an operator run the pass at the moment they notice they are not,
+/// rather than wait an hour to find out whether the timer recovers.
+function SavedSearchAlerts({ upkeep }: { upkeep: Record<string, number> }) {
+  const watching = upkeep.saved_searches_with_alerts ?? 0;
+  const due = upkeep.saved_search_alerts_due ?? 0;
+  const [state, setState] = useState<"idle" | "running">("idle");
+  const [result, setResult] = useState("");
+
+  async function run() {
+    setState("running");
+    setResult("");
+    try {
+      const response = await consoleApi<{ searches_alerted: number }>(
+        "/maintenance/saved-search-alerts",
+        { method: "POST" },
+      );
+      setResult(
+        response.searches_alerted === 0
+          ? "Nothing new matched any saved search."
+          : `${response.searches_alerted} saved ${response.searches_alerted === 1 ? "search" : "searches"} alerted.`,
+      );
+    } catch (reason) {
+      setResult((reason as Error).message);
+    } finally {
+      setState("idle");
+    }
+  }
+
+  return (
+    <div className="upkeep-row">
+      <p className="fine-print">
+        Saved-search alerts: {watching} watching, {due} due a check.
+      </p>
+      <button
+        type="button"
+        className="button outline small"
+        disabled={state === "running"}
+        onClick={() => void run()}
+      >
+        {state === "running" ? "Running\u2026" : "Run the alert pass now"}
+      </button>
+      {result && <p className="fine-print">{result}</p>}
+    </div>
   );
 }
 

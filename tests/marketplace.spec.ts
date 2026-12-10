@@ -2366,3 +2366,238 @@ test("the map actually renders and loads tiles in the browser", async ({
   );
   expect(relevant).toEqual([]);
 });
+
+test("a saved search alerts its owner about new listings, and only new ones", async () => {
+  const seeker = await account("user");
+  const agent = await account("agent");
+  // The pass runs on a timer in the server. The console can also run it on
+  // demand, which is what an operator does when alerts look stuck, and is what
+  // makes this testable without waiting an hour.
+  const operator = await consoleOwner();
+  const runAlerts = async () => {
+    const response = await operator.client.post(
+      `${baseURL}/console/maintenance/saved-search-alerts`,
+    );
+    expect(response.status(), await response.text()).toBe(200);
+    return (await response.json()).searches_alerted as number;
+  };
+
+  const publish = async (id: string) => {
+    expect(
+      (
+        await agent.client.patch(`${baseURL}/properties/${id}/status`, {
+          data: { status: "active" },
+        })
+      ).status(),
+    ).toBe(204);
+  };
+
+  // An existing published listing. A search saved after this must not report
+  // it: saving a search is not a request to be sent the whole catalogue.
+  const old = await create(agent.client, "Older four bedroom in Lekki");
+  await publish(old.id);
+
+  const saved = await seeker.client.post(`${baseURL}/saved-searches`, {
+    data: {
+      name: "4 bed in Lekki",
+      query:
+        "listing_type=sale&property_type=house&min_bedrooms=4&limit=50&cursor=junk",
+      alerts_enabled: true,
+      frequency: "hourly",
+    },
+  });
+  expect(saved.status(), await saved.text()).toBe(201);
+  const { id: savedId, summary } = await saved.json();
+  // The stored summary describes the search in words, for the email subject
+  // and the notification.
+  expect(summary).toContain("4+ bedroom houses");
+  expect(summary).toContain("for sale");
+
+  // Paging from the URL that was saved is dropped, not stored.
+  const listed = await seeker.client.get(`${baseURL}/saved-searches`);
+  expect(listed.status()).toBe(200);
+  const body = await listed.json();
+  const mine = body.data.find((item: { id: string }) => item.id === savedId);
+  expect(mine.filters.cursor).toBeUndefined();
+  expect(mine.filters.limit).toBeUndefined();
+  expect(mine.query).toContain("min_bedrooms=4");
+  expect(mine.alerts_enabled).toBe(true);
+  expect(mine.last_match_count).toBe(0);
+
+  const alertCount = () =>
+    databaseCommand(
+      `SELECT count(*) FROM notifications WHERE user_id='${seeker.user.id}' AND kind='saved_search_matches'`,
+    );
+
+  // Nothing published since the search was saved, so a run must find nothing.
+  await runAlerts();
+  expect(alertCount()).toBe("0");
+
+  // Now publish something that matches, and something that does not.
+  const fresh = await create(agent.client, "Brand new four bedroom in Lekki");
+  await publish(fresh.id);
+  const unrelated = await create(agent.client, "One bed flat to rent", {
+    listing_type: "rent",
+    property_type: "apartment",
+    bedrooms: 1,
+    price: 1200000,
+    rental_period: "year",
+    agency_fee: null,
+    legal_fee: null,
+  });
+  await publish(unrelated.id);
+
+  await runAlerts();
+  // Exactly one notification, naming the search, counting only the listing
+  // that actually matches it.
+  expect(alertCount()).toBe("1");
+  const notification = databaseCommand(
+    `SELECT body FROM notifications WHERE user_id='${seeker.user.id}' AND kind='saved_search_matches'`,
+  );
+  expect(notification).toContain("4 bed in Lekki");
+  expect(notification).toContain("1 new property");
+  expect(
+    databaseCommand(
+      `SELECT last_match_count FROM saved_searches WHERE id='${savedId}'`,
+    ),
+  ).toBe("1");
+
+  // The watermark advanced to what was reported, so running again reports
+  // nothing rather than repeating itself. This is the property that decides
+  // whether alerts are usable or a reason to unsubscribe.
+  await runAlerts();
+  expect(alertCount()).toBe("1");
+  expect(
+    databaseCommand(
+      `SELECT last_match_count FROM saved_searches WHERE id='${savedId}'`,
+    ),
+  ).toBe("0");
+
+  // A search with alerts switched off is never checked, even when something
+  // new matches it.
+  databaseCommand(
+    `UPDATE saved_searches SET alerts_enabled=false WHERE id='${savedId}'`,
+  );
+  const another = await create(agent.client, "Another four bedroom in Lekki");
+  await publish(another.id);
+  await runAlerts();
+  expect(alertCount()).toBe("1");
+
+  await operator.client.dispose();
+});
+
+test("saved searches are private, bounded, and stoppable without signing in", async () => {
+  const owner = await account("user");
+  const stranger = await account("user");
+
+  const created = await owner.client.post(`${baseURL}/saved-searches`, {
+    data: { name: "Mine", query: "listing_type=rent", alerts_enabled: true },
+  });
+  expect(created.status()).toBe(201);
+  const { id } = await created.json();
+
+  // Another signed-in person cannot see it, rename it, or delete it.
+  const theirs = await stranger.client.get(`${baseURL}/saved-searches`);
+  expect((await theirs.json()).data).toEqual([]);
+  expect(
+    (
+      await stranger.client.patch(`${baseURL}/saved-searches/${id}`, {
+        data: { name: "Not yours" },
+      })
+    ).status(),
+  ).toBe(400);
+  expect(
+    (await stranger.client.delete(`${baseURL}/saved-searches/${id}`)).status(),
+  ).toBe(400);
+
+  // Anonymous callers cannot list or create. The Origin header is the one a
+  // browser would send, so what is being tested is authentication rather than
+  // the cross-origin guard in front of it.
+  const anonymous = await request.newContext({
+    baseURL,
+    extraHTTPHeaders: { Origin: origin },
+  });
+  expect((await anonymous.get(`${baseURL}/saved-searches`)).status()).toBe(401);
+  expect(
+    (
+      await anonymous.post(`${baseURL}/saved-searches`, {
+        data: { name: "x", query: "" },
+      })
+    ).status(),
+  ).toBe(401);
+
+  // Two searches cannot share a name, so their owner can tell them apart.
+  expect(
+    (
+      await owner.client.post(`${baseURL}/saved-searches`, {
+        data: { name: "  mine ", query: "listing_type=sale" },
+      })
+    ).status(),
+  ).toBe(400);
+
+  // A frequency outside the offered cadences is refused rather than stored.
+  expect(
+    (
+      await owner.client.patch(`${baseURL}/saved-searches/${id}`, {
+        data: { frequency: "every-minute" },
+      })
+    ).status(),
+  ).toBe(400);
+
+  // The unsubscribe link works with no session at all, and stops only that
+  // search.
+  const token = databaseCommand(
+    `SELECT unsubscribe_token FROM saved_searches WHERE id='${id}'`,
+  );
+  expect(token.length).toBeGreaterThan(20);
+  const stopped = await anonymous.post(
+    `${baseURL}/saved-searches/unsubscribe`,
+    {
+      data: { token },
+    },
+  );
+  expect(stopped.status()).toBe(200);
+  expect(
+    databaseCommand(
+      `SELECT alerts_enabled FROM saved_searches WHERE id='${id}'`,
+    ),
+  ).toBe("f");
+  // The search itself survives: unsubscribing is not deleting.
+  expect(
+    databaseCommand(`SELECT count(*) FROM saved_searches WHERE id='${id}'`),
+  ).toBe("1");
+
+  // An unknown token is answered identically, so the endpoint cannot be used
+  // to discover which tokens exist.
+  const unknown = await anonymous.post(
+    `${baseURL}/saved-searches/unsubscribe`,
+    {
+      data: { token: "definitely-not-a-real-token-000000000000" },
+    },
+  );
+  expect(unknown.status()).toBe(200);
+  expect(await unknown.json()).toEqual(await stopped.json());
+
+  // Switching alerts back on replaces the capability, so the old email link
+  // cannot switch them off again.
+  expect(
+    (
+      await owner.client.patch(`${baseURL}/saved-searches/${id}`, {
+        data: { alerts_enabled: true },
+      })
+    ).status(),
+  ).toBe(204);
+  const replaced = databaseCommand(
+    `SELECT unsubscribe_token FROM saved_searches WHERE id='${id}'`,
+  );
+  expect(replaced).not.toBe(token);
+  await anonymous.post(`${baseURL}/saved-searches/unsubscribe`, {
+    data: { token },
+  });
+  expect(
+    databaseCommand(
+      `SELECT alerts_enabled FROM saved_searches WHERE id='${id}'`,
+    ),
+  ).toBe("t");
+  await anonymous.dispose();
+});

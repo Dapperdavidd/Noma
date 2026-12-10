@@ -53,6 +53,13 @@ export function Saved() {
     <>
       <div className="eyebrow">KEEP THE POSSIBILITIES CLOSE</div>
       <h1>Your saved spaces.</h1>
+      <p className="lede">
+        Properties you have kept.{" "}
+        <Link className="text-link" to="/saved-searches">
+          Saved searches
+        </Link>{" "}
+        are where you ask to hear about new ones.
+      </p>
       {(error || favorites.error) && (
         <Notice>{error || favorites.error}</Notice>
       )}

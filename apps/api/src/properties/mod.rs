@@ -1,4 +1,4 @@
-mod dto;
+pub(crate) mod dto;
 mod handlers;
 pub(crate) mod repository;
 use actix_web::web;
