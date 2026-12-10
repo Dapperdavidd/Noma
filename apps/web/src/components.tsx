@@ -41,67 +41,75 @@ export function Header({ overlay = false }: { overlay?: boolean }) {
       .catch(() => setUnread(0));
   }, [user]);
   return (
-    <header className={`header ${overlay ? "overlay" : ""}`}>
-      <Link className="logo" to="/" aria-label="NOMA home">
-        NOMA<span>®</span>
-      </Link>
-      <button
-        className="icon-button mobile-menu"
-        onClick={() => setOpen(!open)}
-        aria-label="Toggle navigation"
-        aria-expanded={open}
-      >
-        {open ? <X /> : <Menu />}
-      </button>
-      <nav className={open ? "open" : ""} onClick={() => setOpen(false)}>
-        <NavLink to="/discover">Discover</NavLink>
-        <NavLink to="/properties?listing_type=rent">Rent</NavLink>
-        {user && <NavLink to="/dashboard/new">List property</NavLink>}
-      </nav>
-      <div className="header-actions">
-        {user ? (
-          <>
-            <Link
-              className="icon-button"
-              to="/saved"
-              aria-label="Saved properties"
-            >
-              <Heart size={19} />
+    <>
+      {/* The first thing a keyboard or screen-reader user reaches on every
+          page, so the navigation does not have to be walked through before
+          the content. Visible only while focused. */}
+      <a className="skip-link" href="#main">
+        Skip to the main content
+      </a>
+      <header className={`header ${overlay ? "overlay" : ""}`}>
+        <Link className="logo" to="/" aria-label="NOMA home">
+          NOMA<span>®</span>
+        </Link>
+        <button
+          className="icon-button mobile-menu"
+          onClick={() => setOpen(!open)}
+          aria-label="Toggle navigation"
+          aria-expanded={open}
+        >
+          {open ? <X /> : <Menu />}
+        </button>
+        <nav className={open ? "open" : ""} onClick={() => setOpen(false)}>
+          <NavLink to="/discover">Discover</NavLink>
+          <NavLink to="/properties?listing_type=rent">Rent</NavLink>
+          {user && <NavLink to="/dashboard/new">List property</NavLink>}
+        </nav>
+        <div className="header-actions">
+          {user ? (
+            <>
+              <Link
+                className="icon-button"
+                to="/saved"
+                aria-label="Saved properties"
+              >
+                <Heart size={19} />
+              </Link>
+              <Link
+                className="icon-button notification-button"
+                to="/notifications"
+                aria-label={`${unread} unread notification${unread === 1 ? "" : "s"}`}
+              >
+                <Bell size={19} />
+                {unread > 0 && (
+                  <span className="notification-count">
+                    {unread > 99 ? "99+" : unread}
+                  </span>
+                )}
+              </Link>
+              <Link to="/account" className="sign-in">
+                Hi, {user.first_name}
+              </Link>
+              <button
+                className="icon-button"
+                aria-label="Sign out"
+                onClick={async () => {
+                  await api("/auth/logout", { method: "POST" });
+                  await refresh();
+                  navigate("/");
+                }}
+              >
+                <LogOut size={17} />
+              </button>
+            </>
+          ) : (
+            <Link className="sign-in" to="/login">
+              Sign in / Log in
             </Link>
-            <Link
-              className="icon-button notification-button"
-              to="/notifications"
-              aria-label={`${unread} unread notification${unread === 1 ? "" : "s"}`}
-            >
-              <Bell size={19} />
-              {unread > 0 && (
-                <span className="notification-count">
-                  {unread > 99 ? "99+" : unread}
-                </span>
-              )}
-            </Link>
-            <Link to="/account" className="sign-in">
-              Hi, {user.first_name}
-            </Link>
-            <button
-              className="icon-button"
-              aria-label="Sign out"
-              onClick={async () => {
-                await api("/auth/logout", { method: "POST" });
-                await refresh();
-                navigate("/");
-              }}
-            >
-              <LogOut size={17} />
-            </button>
-          </>
-        ) : (
-          <Link className="sign-in" to="/login">
-            Sign in / Log in
-          </Link>
-        )}
-      </div>
-    </header>
+          )}
+        </div>
+      </header>
+    </>
   );
 }
 export function Footer() {

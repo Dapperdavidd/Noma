@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, request } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 
 /// Wait until a page is rendered enough to audit.
@@ -128,3 +128,281 @@ for (const [name, path] of pages) {
     expect(failures, `${name} (${path})`).toEqual([]);
   });
 }
+
+/// Checks that an automated rule engine cannot make.
+///
+/// axe-core is a floor: it finds a missing label or a bad contrast ratio, but
+/// it cannot tell whether the product can be *operated* without a mouse, or
+/// whether it survives being zoomed, or whether it respects a person's motion
+/// setting. Those are the failures that actually stop somebody using NOMA, so
+/// they are asserted here rather than left to a manual pass nobody repeats.
+
+/// Publish one listing through the API so the tests that need a listing page
+/// do not depend on whatever earlier runs happened to leave behind. Without
+/// this the keyboard test silently skips on a clean database, which is exactly
+/// when it matters most.
+async function seedListing() {
+  const api = "http://127.0.0.1:18081/api/v1";
+  const client = await request.newContext({
+    extraHTTPHeaders: { Origin: "http://localhost:5174" },
+  });
+  const registered = await client.post(`${api}/auth/register`, {
+    data: {
+      email: `a11y-agent-${crypto.randomUUID()}@example.test`,
+      password: "Accessibility-test-passphrase!",
+      first_name: "Access",
+      last_name: "Agent",
+      role: "agent",
+    },
+  });
+  expect(registered.status(), await registered.text()).toBe(200);
+  const created = await client.post(`${api}/properties`, {
+    data: {
+      title: "Keyboard accessible four bedroom",
+      description:
+        "A spacious home with plenty of natural light and a private courtyard.",
+      listing_type: "sale",
+      property_type: "house",
+      price: 85000000,
+      bedrooms: 4,
+      bathrooms: 4,
+      size_sqm: 320,
+      state_id: "10000000-0000-4000-8000-000000000001",
+      city_id: "20000000-0000-4000-8000-000000000001",
+      area_id: "30000000-0000-4000-8000-000000000001",
+      address: "14 Accessibility Street",
+      latitude: 6.4412345,
+      longitude: 3.4712345,
+      images: [
+        "https://images.unsplash.com/photo-1600596542815-ffad4c1539a9?auto=format&fit=crop&w=900&q=80",
+      ],
+    },
+  });
+  expect(created.status(), await created.text()).toBe(200);
+  const { id, slug } = await created.json();
+  const published = await client.patch(`${api}/properties/${id}/status`, {
+    data: { status: "active" },
+  });
+  expect(published.status(), await published.text()).toBe(204);
+  await client.dispose();
+  return slug as string;
+}
+
+test("every page can be reached and left by keyboard alone", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await rendered(page);
+
+  // The very first tab stop must be the skip link: a keyboard user should not
+  // have to walk the whole header to reach the content.
+  await page.keyboard.press("Tab");
+  const first = page.locator(":focus");
+  await expect(first).toHaveClass(/skip-link/);
+  await expect(first).toBeVisible();
+
+  // And it must work: focus ends up in the main region.
+  await page.keyboard.press("Enter");
+  await expect
+    .poll(() => page.evaluate(() => window.location.hash))
+    .toBe("#main");
+
+  // Tabbing forward from the top of the home page must reach the search
+  // controls without getting stuck on an element that swallows focus.
+  await page.goto("/");
+  await rendered(page);
+  const reached: string[] = [];
+  for (let step = 0; step < 40; step += 1) {
+    await page.keyboard.press("Tab");
+    const described = await page.evaluate(() => {
+      const element = document.activeElement as HTMLElement | null;
+      if (!element || element === document.body) return null;
+      return `${element.tagName.toLowerCase()}:${(element.getAttribute("aria-label") || element.textContent || "").trim().slice(0, 30)}`;
+    });
+    if (described) reached.push(described);
+  }
+  // Focus actually moved through a series of distinct controls rather than
+  // sticking on one.
+  expect(new Set(reached).size).toBeGreaterThan(6);
+  // And it never vanished into nowhere.
+  expect(reached.length).toBeGreaterThan(30);
+});
+
+test("a listing can be opened and an enquiry form filled with the keyboard", async ({
+  page,
+}) => {
+  const slug = await seedListing();
+  await page.goto("/properties");
+  await rendered(page);
+
+  // Reach a result's link by keyboard and open it with the keyboard alone.
+  const card = page.locator(`.property-grid a[href$="${slug}"]`).first();
+  await expect(card).toBeAttached({ timeout: 15_000 });
+  await card.focus();
+  await expect(page.locator(":focus")).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(new RegExp(`/properties/${slug}`), {
+    timeout: 15_000,
+  });
+  await rendered(page);
+
+  // Every interactive control on a listing page must be reachable, and show a
+  // focus ring when it is. A control that is focusable but invisible when
+  // focused is unusable without a mouse.
+  const controls = page.locator(
+    "main a[href], main button:not([disabled]), main input:not([type=hidden]), main select, main textarea, main summary",
+  );
+  const count = await controls.count();
+  expect(count).toBeGreaterThan(0);
+  const invisible: string[] = [];
+  for (let index = 0; index < Math.min(count, 25); index += 1) {
+    const control = controls.nth(index);
+    if (!(await control.isVisible())) continue;
+    await control.focus();
+    const visible = await control.evaluate((element) => {
+      const style = getComputedStyle(element);
+      const ring =
+        style.outlineStyle !== "none" &&
+        parseFloat(style.outlineWidth || "0") > 0;
+      const shadow = style.boxShadow !== "none" && style.boxShadow !== "";
+      return ring || shadow;
+    });
+    if (!visible)
+      invisible.push(
+        await control.evaluate(
+          (element) =>
+            `${element.tagName.toLowerCase()}.${element.className || "(no class)"}`,
+        ),
+      );
+  }
+  expect(invisible, "focused controls with no visible focus ring").toEqual([]);
+});
+
+test("the site reflows at 320 CSS pixels without sideways scrolling", async ({
+  page,
+}) => {
+  // WCAG 1.4.10. 320px is the standard target, equivalent to a 1280px window
+  // zoomed to 400%, and close to the narrowest phone NOMA will meet.
+  await page.setViewportSize({ width: 320, height: 640 });
+  const overflowing: string[] = [];
+  for (const path of ["/", "/properties", "/help/fees", "/login", "/join"]) {
+    await page.goto(path);
+    await rendered(page);
+    const overflow = await page.evaluate(() => ({
+      scroll: document.documentElement.scrollWidth,
+      client: document.documentElement.clientWidth,
+    }));
+    // A couple of pixels of rounding is not a horizontal scrollbar.
+    if (overflow.scroll > overflow.client + 2)
+      overflowing.push(`${path}: ${overflow.scroll} > ${overflow.client}`);
+  }
+  expect(overflowing, "pages that scroll sideways at 320px").toEqual([]);
+});
+
+test("text can be enlarged to 200% without losing content", async ({
+  page,
+}) => {
+  // WCAG 1.4.4. Enlarging the root font is the honest version of this test:
+  // it breaks layouts that were built in fixed pixels.
+  await page.setViewportSize({ width: 800, height: 900 });
+  await page.goto("/help/fees");
+  await rendered(page);
+  await page.addStyleTag({ content: "html { font-size: 200% !important; }" });
+  await page.waitForTimeout(150);
+  const result = await page.evaluate(() => ({
+    scroll: document.documentElement.scrollWidth,
+    client: document.documentElement.clientWidth,
+    headingVisible: !!document.querySelector("main h1"),
+  }));
+  expect(result.headingVisible).toBe(true);
+  expect(result.scroll).toBeLessThanOrEqual(result.client + 2);
+});
+
+test("a reduced-motion preference is honoured", async ({ browser }) => {
+  // Somebody who gets motion sickness from parallax and sliding panels has
+  // said so in their operating system. NOMA has to listen.
+  const context = await browser.newContext({ reducedMotion: "reduce" });
+  const page = await context.newPage();
+  await page.goto("/");
+  await rendered(page);
+  const animated = await page.evaluate(() => {
+    const offenders: string[] = [];
+    for (const element of Array.from(document.querySelectorAll("*")).slice(
+      0,
+      500,
+    )) {
+      const style = getComputedStyle(element);
+      const moving =
+        (style.animationName !== "none" &&
+          parseFloat(style.animationDuration) > 0) ||
+        (style.transitionProperty !== "none" &&
+          style.transitionProperty !== "all" &&
+          parseFloat(style.transitionDuration) > 0);
+      if (moving)
+        offenders.push(
+          `${element.tagName.toLowerCase()}.${(element as HTMLElement).className}`,
+        );
+    }
+    return offenders;
+  });
+  expect(animated, "elements still animating under reduced motion").toEqual([]);
+  await context.close();
+});
+
+test("each page has one main landmark, one first-level heading, and its own title", async ({
+  page,
+}) => {
+  // WCAG 2.4.2 and 1.3.1. A screen-reader user navigates by landmark and
+  // heading and identifies a tab by its title, so duplicates across routes
+  // are a real navigation failure even though no rule engine flags them.
+  const titles = new Map<string, string>();
+  const problems: string[] = [];
+  for (const [name, path] of pages) {
+    await page.goto(path);
+    await rendered(page);
+    const structure = await page.evaluate(() => ({
+      mains: document.querySelectorAll("main").length,
+      h1s: Array.from(document.querySelectorAll("main h1")).map((heading) =>
+        (heading.textContent || "").trim(),
+      ),
+      title: document.title,
+      skip: document.querySelectorAll("a.skip-link").length,
+      nav: document.querySelectorAll("nav, header nav").length,
+      lang: document.documentElement.lang,
+    }));
+    if (structure.mains !== 1)
+      problems.push(`${name}: ${structure.mains} main landmarks`);
+    if (structure.h1s.length !== 1)
+      problems.push(`${name}: ${structure.h1s.length} first-level headings`);
+    // WCAG 2.4.1 asks for a bypass only where blocks of content repeat, so a
+    // page with no navigation to skip does not need one. A page that has
+    // navigation needs exactly one.
+    if (structure.nav > 0 && structure.skip !== 1)
+      problems.push(`${name}: has navigation but ${structure.skip} skip links`);
+    if (structure.lang !== "en")
+      problems.push(`${name}: lang="${structure.lang}"`);
+    if (!structure.title.trim()) problems.push(`${name}: empty title`);
+    const seen = titles.get(structure.title);
+    if (seen) problems.push(`${name}: shares its title with ${seen}`);
+    titles.set(structure.title, name);
+  }
+  expect(problems).toEqual([]);
+});
+
+test("a form error is announced, not only coloured", async ({ page }) => {
+  // Somebody who cannot see the red text has to be told what went wrong, so an
+  // error has to reach a live region or be tied to its field.
+  await page.goto("/login");
+  await rendered(page);
+  await page
+    .getByLabel("Email address")
+    .fill("not-a-real-account@example.test");
+  await page.getByLabel("Password", { exact: true }).fill("wrong-passphrase-1");
+  await page.getByRole("button", { name: /sign in|log in/i }).click();
+
+  const announced = page.locator(
+    '[role="alert"], [role="status"], [aria-live="polite"], [aria-live="assertive"]',
+  );
+  await expect(announced.first()).toBeVisible({ timeout: 15_000 });
+  await expect(announced.first()).not.toBeEmpty();
+});

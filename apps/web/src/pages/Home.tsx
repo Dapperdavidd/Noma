@@ -12,8 +12,14 @@ import { hero, samples } from "../demo";
 import { Header, Footer, Notice, SearchBar, PropertyCard } from "../components";
 import { useFavorites } from "../favorites";
 import { useAuth } from "../auth";
+import { usePageMeta } from "../meta";
 
 export function Home() {
+  usePageMeta({
+    title: "NOMA \u2014 Find a place that feels right",
+    description:
+      "Find your place with NOMA. Explore homes, apartments and spaces for sale and rent across Nigeria.",
+  });
   const { user } = useAuth();
   const [properties, setProperties] = useState<Property[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -27,37 +33,38 @@ export function Home() {
   const preview = loaded && properties.length === 0;
   return (
     <>
-      <section
-        className="hero"
-        style={{
-          backgroundImage: `linear-gradient(90deg,rgba(15,21,17,.63),rgba(15,21,17,.08)),linear-gradient(0deg,rgba(12,19,15,.55),transparent 65%),url(${hero})`,
-        }}
-      >
-        <Header overlay />
-        <div className="hero-content">
-          <div className="eyebrow">MORE THAN JUST PROPERTIES</div>
-          <h1>
-            Find a place
-            <br />
-            that feels right.
-          </h1>
-          <p>
-            Discover homes, apartments and spaces across Nigeria.
-            <br className="desktop" /> Whether you’re renting or starting a new
-            <br className="desktop" /> chapter — we’ll help you feel at home.
-          </p>
-          <SearchBar initial />
-        </div>
-        <div className="hero-bottom">
-          <span>
-            <span className="tiny-line" /> SPACES FOR THE WAY YOU LIVE
-          </span>
-          <span>
-            <MapPin size={13} /> Inspired by modern Nigerian living
-          </span>
-        </div>
-      </section>
-      <main>
+      <Header overlay />
+      <main id="main">
+        <section
+          className="hero"
+          style={{
+            backgroundImage: `linear-gradient(90deg,rgba(15,21,17,.63),rgba(15,21,17,.08)),linear-gradient(0deg,rgba(12,19,15,.55),transparent 65%),url(${hero})`,
+          }}
+        >
+          <div className="hero-content">
+            <div className="eyebrow">MORE THAN JUST PROPERTIES</div>
+            <h1>
+              Find a place
+              <br />
+              that feels right.
+            </h1>
+            <p>
+              Discover homes, apartments and spaces across Nigeria.
+              <br className="desktop" /> Whether you’re renting or starting a
+              new
+              <br className="desktop" /> chapter — we’ll help you feel at home.
+            </p>
+            <SearchBar initial />
+          </div>
+          <div className="hero-bottom">
+            <span>
+              <span className="tiny-line" /> SPACES FOR THE WAY YOU LIVE
+            </span>
+            <span>
+              <MapPin size={13} /> Inspired by modern Nigerian living
+            </span>
+          </div>
+        </section>
         <section className="section featured">
           <div className="section-heading">
             <div>

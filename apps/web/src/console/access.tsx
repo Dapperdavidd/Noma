@@ -718,7 +718,7 @@ export function AcceptInvitation() {
 
   return (
     <div className="console">
-      <main className="console-main">
+      <main id="main" className="console-main">
         <div className="console-gate">
           <ShieldCheck size={28} />
           <h1>Administrator invitation</h1>

@@ -21,10 +21,15 @@ export function Protected({
   const { user, loading } = useAuth();
   const location = useLocation();
   const next = `${location.pathname}${location.search}`;
-  if (loading) return <main className="section">Loading your account…</main>;
+  if (loading)
+    return (
+      <main id="main" className="section">
+        Loading your account…
+      </main>
+    );
   if (!user)
     return (
-      <main className="section empty">
+      <main id="main" className="section empty">
         <h1>Make yourself at home.</h1>
         <p>Sign in to access this part of NOMA.</p>
         <Link
@@ -37,7 +42,7 @@ export function Protected({
     );
   if (agent && user.role === "user")
     return (
-      <main className="section empty">
+      <main id="main" className="section empty">
         <h1>Your NOMA account</h1>
         <p>You’re signed in as a property seeker.</p>
         <Link className="button olive" to="/saved">

@@ -6,6 +6,7 @@ import { hero } from "../demo";
 import { Header, Notice } from "../components";
 import { useAuth } from "../auth";
 import { GoogleButton } from "../GoogleButton";
+import { usePageMeta } from "../meta";
 
 export function Authentication() {
   const [params] = useSearchParams();
@@ -28,6 +29,15 @@ export function Authentication() {
     [navigate, next, refresh],
   );
   const googleError = useCallback((message: string) => setError(message), []);
+  usePageMeta({
+    title: isJoin ? "Join NOMA \u2014 create your account" : "Sign in to NOMA",
+    description: isJoin
+      ? "Create a NOMA account to save properties, save searches and contact agents."
+      : "Sign in to NOMA to pick up where you left off.",
+    // Neither page is useful in search results, and the sign-in form in
+    // particular should not be indexed.
+    noindex: true,
+  });
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setBusy(true);
@@ -48,7 +58,7 @@ export function Authentication() {
   return (
     <>
       <Header />
-      <main className="auth-layout">
+      <main id="main" className="auth-layout">
         <div
           className="auth-photo"
           style={{
@@ -56,11 +66,13 @@ export function Authentication() {
           }}
         >
           <div className="eyebrow">YOUR NEXT CHAPTER STARTS HERE</div>
-          <h1>
+          {/* Decoration, not the heading of this page: the page's one
+              first-level heading belongs to the form beside it. */}
+          <p className="display-line" aria-hidden="true">
             Good spaces.
             <br />
             Great beginnings.
-          </h1>
+          </p>
           <p>Real people. Real spaces. NOMA.</p>
         </div>
         <div className="auth-form">

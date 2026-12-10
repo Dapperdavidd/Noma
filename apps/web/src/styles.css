@@ -8,6 +8,11 @@
   --cream: #f7f6f1;
   --muted: #6c716d;
   --line: #dedfd5;
+  /* The header is drawn over the hero image, so the hero has to reserve room
+     for it. Both come from here so a change to one cannot leave the other
+     behind at some breakpoint nobody re-checked. */
+  --header-height: 102px;
+  --hero-gap: 48px;
 }
 * {
   box-sizing: border-box;
@@ -83,7 +88,7 @@ button {
   color: inherit;
 }
 .header {
-  height: 102px;
+  height: var(--header-height);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -94,6 +99,14 @@ button {
 .header.overlay {
   color: white;
   border: 0;
+  /* The hero is the first thing inside `main`, so that the page heading and
+     the search are not skipped over by the skip link. The header is therefore
+     a sibling above it and is lifted back over the image. */
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 3;
 }
 .logo {
   font-family: Manrope, sans-serif;
@@ -204,7 +217,7 @@ button {
   position: relative;
 }
 .hero-content {
-  padding: 48px 6.8% 0;
+  padding: calc(var(--header-height) + var(--hero-gap)) 6.8% 0;
 }
 .eyebrow {
   font-size: 10px;
@@ -750,9 +763,12 @@ footer p {
   padding: 70px;
   color: #fff;
 }
-.auth-photo h1 {
+.auth-photo h1,
+.auth-photo .display-line {
   font-size: 52px;
   margin: 24px 0;
+  font-weight: 600;
+  line-height: 1.1;
 }
 .auth-photo p {
   font-size: 13px;
@@ -1467,11 +1483,12 @@ textarea {
   font-size: 15px;
 }
 @media (min-width: 1550px) {
+  :root {
+    --header-height: 115px;
+    --hero-gap: 75px;
+  }
   .hero {
     height: 800px;
-  }
-  .hero-content {
-    padding-top: 75px;
   }
   .hero h1 {
     font-size: 83px;
@@ -1482,9 +1499,6 @@ textarea {
   }
   .card-image {
     aspect-ratio: 1.45;
-  }
-  .header {
-    height: 115px;
   }
 }
 @media (max-width: 1100px) {
@@ -1544,8 +1558,11 @@ textarea {
   }
 }
 @media (max-width: 800px) {
+  :root {
+    --header-height: 82px;
+    --hero-gap: 55px;
+  }
   .header {
-    height: 82px;
     padding: 0 5%;
     gap: 15px;
   }
@@ -1572,7 +1589,8 @@ textarea {
     height: 750px;
   }
   .hero-content {
-    padding: 55px 6% 0;
+    padding-left: 6%;
+    padding-right: 6%;
   }
   .hero h1 {
     font-size: 62px;
@@ -1723,11 +1741,14 @@ textarea {
   }
 }
 @media (max-width: 560px) {
+  :root {
+    --header-height: 76px;
+    --hero-gap: 43px;
+  }
   h1 {
     font-size: 35px;
   }
   .header {
-    height: 76px;
     gap: 10px;
   }
   .header .logo {
@@ -1773,9 +1794,7 @@ textarea {
     height: 805px;
     background-position: 61% center;
   }
-  .hero-content {
-    padding-top: 43px;
-  }
+
   .hero h1 {
     font-size: 52px;
     letter-spacing: -2px;
@@ -3809,4 +3828,47 @@ form .amenity-picker input {
 }
 .upkeep-row p {
   margin: 0;
+}
+
+/* ---------- Keyboard access ---------- */
+
+/* Off screen until focused, then pinned to the top-left where a keyboard user
+   expects it. Not `display:none`, which would take it out of the tab order and
+   defeat the point. */
+.skip-link {
+  position: absolute;
+  left: 0.5rem;
+  top: -4rem;
+  z-index: 200;
+  padding: 0.6rem 1rem;
+  border-radius: 0 0 10px 10px;
+  background: #333822;
+  color: #fff;
+  font-weight: 600;
+  text-decoration: none;
+  transition: top 120ms ease-in-out;
+}
+.skip-link:focus-visible,
+.skip-link:focus {
+  top: 0;
+  outline: 3px solid #fff;
+  outline-offset: -5px;
+}
+
+/* `summary` and anything made focusable with tabindex need the same visible
+   ring as a button; without this, `details` sections and the custom controls
+   built on them disappear while tabbing. */
+summary:focus-visible,
+[tabindex]:focus-visible,
+[role="button"]:focus-visible {
+  outline: 2px solid #889460;
+  outline-offset: 4px;
+}
+
+/* A focused main region must not draw a ring of its own: focus is moved there
+   programmatically by the skip link, and a highlight around the whole page
+   reads as an error. */
+main:focus,
+main:focus-visible {
+  outline: none;
 }

@@ -111,7 +111,7 @@ export function Detail() {
   return (
     <>
       <Header />
-      <main className="section detail">
+      <main id="main" className="section detail">
         <Link to="/properties" className="text-link">
           <ArrowLeft size={16} /> Back to properties
         </Link>

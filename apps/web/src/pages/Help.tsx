@@ -306,7 +306,7 @@ export function Help() {
   return (
     <>
       <Header />
-      <main className="section help">
+      <main id="main" className="section help">
         <Routes>
           <Route index element={<Index />} />
           {PAGES.map((page) => (

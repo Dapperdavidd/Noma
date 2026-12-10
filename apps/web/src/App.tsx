@@ -61,7 +61,7 @@ export default function App() {
             <>
               <Header />
               <Protected>
-                <main className="section">
+                <main id="main" className="section">
                   <SavedSearches />
                 </main>
               </Protected>
@@ -76,7 +76,7 @@ export default function App() {
           element={
             <>
               <Header />
-              <main className="section">
+              <main id="main" className="section">
                 <UnsubscribeSavedSearch />
               </main>
               <Footer />
@@ -89,7 +89,7 @@ export default function App() {
             <>
               <Header />
               <Protected>
-                <main className="section">
+                <main id="main" className="section">
                   <Notifications />
                 </main>
               </Protected>
@@ -103,7 +103,7 @@ export default function App() {
             <>
               <Header />
               <Protected>
-                <main className="section">
+                <main id="main" className="section">
                   <Billing />
                 </main>
               </Protected>
@@ -117,7 +117,7 @@ export default function App() {
             <>
               <Header />
               <Protected>
-                <main className="section">
+                <main id="main" className="section">
                   <Account />
                 </main>
               </Protected>
@@ -131,7 +131,7 @@ export default function App() {
             <>
               <Header />
               <Protected>
-                <main className="section">
+                <main id="main" className="section">
                   <Saved />
                 </main>
               </Protected>
@@ -145,7 +145,7 @@ export default function App() {
             <>
               <Header />
               <Protected>
-                <main className="section">
+                <main id="main" className="section">
                   <Dashboard />
                 </main>
               </Protected>
@@ -159,7 +159,7 @@ export default function App() {
             <>
               <Header />
               <Protected agent>
-                <main className="section">
+                <main id="main" className="section">
                   <AgentProfile />
                 </main>
               </Protected>
@@ -180,7 +180,7 @@ export default function App() {
             <>
               <Header />
               <Protected>
-                <main className="section">
+                <main id="main" className="section">
                   <PropertyVerification />
                 </main>
               </Protected>
@@ -194,7 +194,7 @@ export default function App() {
             <>
               <Header />
               <Protected>
-                <main className="section">
+                <main id="main" className="section">
                   <ListingForm />
                 </main>
               </Protected>
@@ -208,7 +208,7 @@ export default function App() {
             <>
               <Header />
               <Protected>
-                <main className="section">
+                <main id="main" className="section">
                   <ListingForm />
                 </main>
               </Protected>
@@ -221,7 +221,7 @@ export default function App() {
           element={
             <>
               <Header />
-              <main className="section empty">
+              <main id="main" className="section empty">
                 <h1>This door leads somewhere else.</h1>
                 <Link to="/" className="button olive">
                   Back home <ArrowRight size={16} />

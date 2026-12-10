@@ -284,7 +284,7 @@ export function Browse({ discover = false }: { discover?: boolean }) {
   return (
     <>
       <Header />
-      <main className="section browse">
+      <main id="main" className="section browse">
         <div className="eyebrow">
           {discover ? "DISCOVER REAL SPACES" : "MAKE YOURSELF AT HOME"}
         </div>

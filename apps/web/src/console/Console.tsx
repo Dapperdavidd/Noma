@@ -114,7 +114,7 @@ export function Console() {
 /// What anyone who is not a current administrator sees, whatever they typed.
 function NotFound() {
   return (
-    <main className="section empty">
+    <main id="main" className="section empty">
       <h1>This door leads somewhere else.</h1>
       <p>The page you asked for does not exist.</p>
       <Link to="/" className="button olive">
@@ -183,7 +183,9 @@ function ConsoleFrame({
           <NavLink to="/console/security">Your security</NavLink>
         </nav>
       )}
-      <main className="console-main">{children}</main>
+      <main id="main" className="console-main">
+        {children}
+      </main>
       <footer className="console-footer">
         <Link className="text-link" to="/">
           <ArrowLeft size={14} /> Back to the public site

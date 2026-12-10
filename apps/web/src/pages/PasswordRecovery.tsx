@@ -9,7 +9,9 @@ function AuthPage({ children }: { children: ReactNode }) {
   return (
     <>
       <Header />
-      <main className="auth-single">{children}</main>
+      <main id="main" className="auth-single">
+        {children}
+      </main>
     </>
   );
 }

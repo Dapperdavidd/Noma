@@ -68,7 +68,7 @@ export function PublicAgentProfile() {
   return (
     <>
       <Header />
-      <main className="section public-agent-page">
+      <main id="main" className="section public-agent-page">
         <Link className="text-link" to="/discover">
           <ArrowLeft size={15} /> Back to discover
         </Link>
