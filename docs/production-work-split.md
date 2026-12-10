@@ -11,10 +11,14 @@ proof on a deployed site. In short:
   separately with a move-in total, an availability date, a confirmation date
   that the lister refreshes, reminders when it lapses, closure reasons, and a
   recorded status history per listing.
-- **Apple Maps**, per your decision. Map and list views, clustered pins,
-  search-this-area, "near me", directions, a map on each listing, a pin
-  picker for listers, and administrator pin correction. A home publishes only
-  an approximate pin; the exact one never leaves the server for the public.
+- **Maps**, with no vendor account, key or card required: OpenStreetMap-based
+  tiles that are free for commercial use with the credit the map draws itself,
+  and a renderer bundled with NOMA rather than loaded from a third party. Map
+  and list views, counted pin clusters, search-this-area, "near me",
+  directions, a map on each listing, a pin picker for listers, and
+  administrator pin correction. A home publishes only an approximate pin; the
+  exact one never leaves the server for the public. Address search is optional
+  and proxied by the API, so its key stays on the server.
 - **The private console**, replacing `/admin`. Invitation-only named
   accounts, four access levels enforced per request, a TOTP second factor
   with a recovery code, twelve-hour console sessions, fifteen-minute
@@ -85,8 +89,8 @@ These require real accounts, ownership, money, human judgment, or legal/business
 
 - Choose the legal business identity, launch locations, support contact, and people responsible for support and moderation.
 - Recruit genuine property owners and agents; obtain their consent, permission to advertise, accurate listing details, photos/videos, and initial supply. Confirm the properties exist and are available.
-- Choose the production host/domain or provider address, spending cap, database plan, and recovery objectives. **Decided: Apple Maps.** Create or authorize the remaining accounts and the payment method for those services.
-- Set up and own production Google, Cloudinary, email sender/domain, hosting, database and Apple Developer (for the MapKit JS key) accounts. **Paystack is deferred until after launch, by your decision**, and nothing in NOMA can be charged until a key is set. Give AI only scoped access or server-side values; never publish secret keys.
+- Choose the production host/domain or provider address, spending cap, database plan, and recovery objectives. **Maps need no account of yours.** Create or authorize the remaining accounts and the payment method for those services.
+- Set up and own production Google, Cloudinary, email sender/domain, hosting and database accounts, and optionally a Geoapify account if you want address search in the listing form. **Paystack is deferred until after launch, by your decision**, and nothing in NOMA can be charged until a key is set. Give AI only scoped access or server-side values; never publish secret keys.
 - Name your owner admin account and every person you invite, with their duties and access level. Keep control of account recovery and remove access when someone leaves.
 - Approve the public location policy. The implemented default, which you can change: a home that people live in publishes only an approximate pin (~500 m grid) and cannot opt out; land, offices and commercial spaces may publish exactly; a meeting point is visible only to an inspection's two attendees; location sharing is opt-in per appointment, capped at three hours, and keeps only the latest position, erased when it ends. **Retention periods for submitted evidence are still unset and need your decision.**
 - Approve free and paid features, final prices, promotions, ranking rules, plan terms and refund decisions. Every paid product currently ships **off**, so NOMA is free end to end and contact stays on WhatsApp as you asked; turning one on is a deliberate per-product change after you approve its price and terms. Commissions remain deferred.

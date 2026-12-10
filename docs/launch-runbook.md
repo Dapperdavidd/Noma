@@ -7,7 +7,7 @@
 3. Confirm the production Google client includes the exact public HTTPS origin.
 4. Leave `PAYSTACK_SECRET_KEY` unset. Paid products ship switched off, so nothing can be charged, and the products endpoint tells customers that listing and contact are free. Set a key and activate a product only after its price, duration, benefit, cancellation and refund terms are approved. Register `/api/v1/billing/webhooks/paystack` only on the final HTTPS origin.
 5. Verify a Resend sending domain before inviting users outside the account that owns the Resend project.
-6. Create the MapKit JS key in the Apple Developer portal and set `APPLE_MAPKIT_KEY_ID`, `APPLE_MAPKIT_TEAM_ID` and `APPLE_MAPKIT_PRIVATE_KEY` (the contents of the `.p8` file). Until they are set the app says maps are unavailable and falls back to the list; a lister can still publish by typing coordinates. Preflight refuses a partial set.
+6. Maps need no account and no key: tiles come from OpenFreeMap, and the required OpenStreetMap credit is drawn by the map itself. Leave `MAP_STYLE_URL` and `MAP_ATTRIBUTION` unset unless you move to your own tile server, in which case set both together — the content security policy follows `MAP_STYLE_URL`, and the tile licence requires the credit to match the provider. Optionally set `GEOAPIFY_API_KEY` to turn on address search in the listing form; without it listers place pins by tapping the map, by using their current location, or by typing coordinates. Both geocoding endpoints require a signed-in account, so the free daily allowance cannot be spent by anonymous traffic.
 
 ## Creating the first console owner
 

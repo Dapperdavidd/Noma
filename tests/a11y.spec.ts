@@ -1,6 +1,21 @@
 import { test, expect } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 
+/// Wait until a page is rendered enough to audit.
+///
+/// Deliberately not `networkidle`: a page showing a map streams tiles for as
+/// long as it is open, so the network never goes idle and the wait could only
+/// ever time out. Waiting for the page's own main region is both faster and an
+/// actual statement about what is on screen.
+async function rendered(page: import("@playwright/test").Page) {
+  await page.waitForLoadState("domcontentloaded");
+  await expect(page.locator("main")).toBeVisible({ timeout: 15_000 });
+  // One frame, so anything that renders immediately after mount is included.
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => resolve(null))),
+  );
+}
+
 /// WCAG 2.1 AA checks on every public page.
 ///
 /// Contrast matters more here than in most products: NOMA is used outdoors, on
@@ -46,7 +61,7 @@ test("accessibility: signed-in pages", async ({ page }) => {
     ["notifications", "/notifications"],
   ] as [string, string][]) {
     await page.goto(path);
-    await page.waitForLoadState("networkidle");
+    await rendered(page);
     const results = await new AxeBuilder({ page })
       .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
       .analyze();
@@ -81,7 +96,7 @@ test("accessibility: signed-in pages", async ({ page }) => {
 for (const [name, path] of pages) {
   test(`accessibility: ${name}`, async ({ page }) => {
     await page.goto(path);
-    await page.waitForLoadState("networkidle");
+    await rendered(page);
     const results = await new AxeBuilder({ page })
       .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
       .analyze();

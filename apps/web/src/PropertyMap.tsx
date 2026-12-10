@@ -1,15 +1,19 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { MapPin, Crosshair, Search as SearchIcon } from "lucide-react";
 import {
-  mapkitReady,
+  mapsReady,
   mapsUnavailableReason,
+  createMap,
+  regionOf,
   searchPlaces,
   describeCoordinate,
   currentPosition,
   type Coordinate,
   type MapRegion,
-  type MapKitAnnotation,
-  type MapKitMap,
+  type MapLibreMap,
+  type Marker,
+  type GeoJSONSource,
+  type MapsRuntime,
   type PlaceResult,
 } from "./maps";
 import { coordinatesOf, money, type Property } from "./api";
@@ -17,27 +21,46 @@ import { Notice } from "./components";
 
 /// Centre of Nigeria, used until there is something better to show.
 const FALLBACK_CENTER: Coordinate = { latitude: 9.082, longitude: 8.6753 };
+/// Whole-country view, a city, and a street.
+const COUNTRY_ZOOM = 5.4;
+const CITY_ZOOM = 12.5;
+const STREET_ZOOM = 15.5;
 
-function regionOf(map: MapKitMap): MapRegion | null {
-  // `region` is a CoordinateRegion; its bounding region gives the four edges.
-  const region = map.region as
-    | {
-        toBoundingRegion?: () => {
-          northLatitude: number;
-          southLatitude: number;
-          eastLongitude: number;
-          westLongitude: number;
-        };
-      }
-    | undefined;
-  const bounds = region?.toBoundingRegion?.();
-  if (!bounds) return null;
-  return {
-    north: bounds.northLatitude,
-    south: bounds.southLatitude,
-    east: bounds.eastLongitude,
-    west: bounds.westLongitude,
-  };
+const SELECTED_COLOUR = "#8a9a5b";
+const PIN_COLOUR = "#333822";
+
+const SOURCE = "noma-properties";
+
+type PointProperties = {
+  id: string;
+  title: string;
+  subtitle: string;
+  selected: boolean;
+};
+
+function collection(properties: Property[], selectedId?: string | null) {
+  const features = properties
+    .map((property) => ({ property, pin: coordinatesOf(property) }))
+    .filter(
+      (entry): entry is { property: Property; pin: Coordinate } =>
+        entry.pin !== null,
+    )
+    .map(({ property, pin }) => ({
+      type: "Feature" as const,
+      geometry: {
+        type: "Point" as const,
+        coordinates: [pin.longitude, pin.latitude],
+      },
+      properties: {
+        id: property.id,
+        title: property.title,
+        subtitle: `${money(property.price)}${
+          property.rental_period ? ` / ${property.rental_period}` : ""
+        }`,
+        selected: property.id === selectedId,
+      } satisfies PointProperties,
+    }));
+  return { type: "FeatureCollection" as const, features };
 }
 
 /// A map of search results.
@@ -45,6 +68,9 @@ function regionOf(map: MapKitMap): MapRegion | null {
 /// Pins come from the published coordinates the API returns, which are
 /// approximate for any home somebody lives in. The component never has the
 /// precise location, so it cannot leak one.
+///
+/// Dense results are grouped into counted clusters rather than drawn as a pile
+/// of overlapping pins; pressing a cluster zooms into it.
 export function ResultsMap({
   properties,
   selectedId,
@@ -59,114 +85,177 @@ export function ResultsMap({
   center?: Coordinate | null;
 }) {
   const container = useRef<HTMLDivElement>(null);
-  const map = useRef<MapKitMap | null>(null);
-  const annotations = useRef<MapKitAnnotation[]>([]);
+  const map = useRef<MapLibreMap | null>(null);
   const regionHandler = useRef(onRegionChange);
   const selectHandler = useRef(onSelect);
+  const latest = useRef({ properties, selectedId });
   const [error, setError] = useState("");
   const [ready, setReady] = useState(false);
   regionHandler.current = onRegionChange;
   selectHandler.current = onSelect;
+  latest.current = { properties, selectedId };
 
   useEffect(() => {
     let cancelled = false;
-    let instance: MapKitMap | null = null;
-    mapkitReady()
-      .then((mapkit) => {
+    let instance: MapLibreMap | null = null;
+    mapsReady()
+      .then((maps) => {
         if (cancelled || !container.current) return;
-        if (!mapkit) {
+        if (!maps) {
           setError(
             mapsUnavailableReason() || "Maps are not available right now.",
           );
           return;
         }
-        instance = new mapkit.Map(container.current, {
-          showsUserLocationControl: true,
-          showsCompass: mapkit.FeatureVisibility.Adaptive,
-          showsScale: mapkit.FeatureVisibility.Adaptive,
-          isRotationAvailable: false,
+        instance = createMap(maps, container.current, {
+          center: center ?? FALLBACK_CENTER,
+          zoom: center ? CITY_ZOOM : COUNTRY_ZOOM,
         });
-        instance.region = new mapkit.CoordinateRegion(
-          new mapkit.Coordinate(
-            (center ?? FALLBACK_CENTER).latitude,
-            (center ?? FALLBACK_CENTER).longitude,
-          ),
-          new mapkit.CoordinateSpan(center ? 0.08 : 8, center ? 0.08 : 8),
+        instance.addControl(
+          new maps.maplibre.NavigationControl({ showCompass: false }),
+          "top-right",
         );
-        // Report the visible area only once the person stops moving the map,
-        // so panning does not fire a search on every frame.
-        instance.addEventListener("region-change-end", () => {
+        instance.addControl(
+          new maps.maplibre.GeolocateControl({ showAccuracyCircle: false }),
+          "top-right",
+        );
+        instance.on("load", () => {
+          if (cancelled || !instance) return;
+          instance.addSource(SOURCE, {
+            type: "geojson",
+            data: collection(
+              latest.current.properties,
+              latest.current.selectedId,
+            ),
+            cluster: true,
+            clusterRadius: 48,
+            // Past this, pins separate so an individual listing can be chosen.
+            clusterMaxZoom: 14,
+          });
+          instance.addLayer({
+            id: "clusters",
+            type: "circle",
+            source: SOURCE,
+            filter: ["has", "point_count"],
+            paint: {
+              "circle-color": PIN_COLOUR,
+              "circle-opacity": 0.9,
+              "circle-stroke-width": 2,
+              "circle-stroke-color": "#ffffff",
+              "circle-radius": [
+                "step",
+                ["get", "point_count"],
+                16,
+                10,
+                21,
+                50,
+                27,
+              ],
+            },
+          });
+          instance.addLayer({
+            id: "cluster-count",
+            type: "symbol",
+            source: SOURCE,
+            filter: ["has", "point_count"],
+            layout: {
+              "text-field": ["get", "point_count_abbreviated"],
+              "text-size": 12,
+              "text-font": ["Noto Sans Bold", "Open Sans Bold"],
+            },
+            paint: { "text-color": "#ffffff" },
+          });
+          instance.addLayer({
+            id: "points",
+            type: "circle",
+            source: SOURCE,
+            filter: ["!", ["has", "point_count"]],
+            paint: {
+              "circle-color": [
+                "case",
+                ["get", "selected"],
+                SELECTED_COLOUR,
+                PIN_COLOUR,
+              ],
+              "circle-radius": ["case", ["get", "selected"], 11, 8],
+              "circle-stroke-width": 2,
+              "circle-stroke-color": "#ffffff",
+            },
+          });
+
+          // Pressing a cluster opens it rather than selecting anything.
+          instance.on("click", "clusters", (event) => {
+            const feature = event.features?.[0];
+            const id = feature?.properties?.cluster_id;
+            if (!instance || id === undefined) return;
+            const source = instance.getSource<GeoJSONSource>(SOURCE);
+            if (!source) return;
+            void source
+              .getClusterExpansionZoom(Number(id))
+              .then((zoom) => {
+                const geometry = feature?.geometry;
+                if (!instance || geometry?.type !== "Point") return;
+                instance.easeTo({
+                  center: geometry.coordinates as [number, number],
+                  zoom,
+                });
+              })
+              .catch(() => {});
+          });
+          instance.on("click", "points", (event) => {
+            const id = event.features?.[0]?.properties?.id;
+            if (!id) return;
+            const found = latest.current.properties.find(
+              (property) => property.id === id,
+            );
+            if (found) selectHandler.current?.(found);
+          });
+          for (const layer of ["clusters", "points"]) {
+            instance.on("mouseenter", layer, () => {
+              if (instance) instance.getCanvas().style.cursor = "pointer";
+            });
+            instance.on("mouseleave", layer, () => {
+              if (instance) instance.getCanvas().style.cursor = "";
+            });
+          }
+          setReady(true);
+        });
+        // Report the visible area only once the person stops moving the map, so
+        // panning does not fire a search on every frame.
+        instance.on("moveend", () => {
           if (!instance) return;
           const region = regionOf(instance);
           if (region) regionHandler.current?.(region);
         });
         map.current = instance;
-        setReady(true);
       })
-      .catch((reason) => {
+      .catch((reason: unknown) => {
         if (!cancelled) setError((reason as Error).message);
       });
     return () => {
       cancelled = true;
-      instance?.destroy();
+      instance?.remove();
       map.current = null;
     };
     // The map is created once; markers and centring are handled below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Draw one marker per mapped property, grouped by area so a dense city does
-  // not become an unreadable pile of pins.
+  // Push the current results into the existing source rather than rebuilding
+  // the map, so a new page of results does not reset the view.
   useEffect(() => {
     const instance = map.current;
     if (!instance || !ready) return;
-    void mapkitReady().then((mapkit) => {
-      if (!mapkit || map.current !== instance) return;
-      if (annotations.current.length) {
-        instance.removeAnnotations(annotations.current);
-        annotations.current = [];
-      }
-      const mapped = properties
-        .map((property) => ({ property, pin: coordinatesOf(property) }))
-        .filter(
-          (entry): entry is { property: Property; pin: Coordinate } =>
-            entry.pin !== null,
-        );
-      const created = mapped.map(({ property, pin }) => {
-        const marker = new mapkit.MarkerAnnotation(
-          new mapkit.Coordinate(pin.latitude, pin.longitude),
-          {
-            title: property.title,
-            subtitle: `${money(property.price)}${
-              property.rental_period ? ` / ${property.rental_period}` : ""
-            }`,
-            color: property.id === selectedId ? "#8a9a5b" : "#333822",
-            clusteringIdentifier: `${property.area || property.city}`,
-          },
-        );
-        marker.data = { id: property.id };
-        marker.addEventListener?.("select", () =>
-          selectHandler.current?.(property),
-        );
-        return marker;
-      });
-      if (created.length) instance.addAnnotations(created);
-      annotations.current = created;
-    });
+    const source = instance.getSource<GeoJSONSource>(SOURCE);
+    source?.setData(collection(properties, selectedId));
   }, [properties, selectedId, ready]);
 
   useEffect(() => {
     const instance = map.current;
     if (!instance || !ready || !center) return;
-    void mapkitReady().then((mapkit) => {
-      if (!mapkit || map.current !== instance) return;
-      instance.setRegionAnimated(
-        new mapkit.CoordinateRegion(
-          new mapkit.Coordinate(center.latitude, center.longitude),
-          new mapkit.CoordinateSpan(0.08, 0.08),
-        ),
-        true,
-      );
+    instance.easeTo({
+      center: [center.longitude, center.latitude],
+      zoom: CITY_ZOOM,
     });
   }, [center, ready]);
 
@@ -190,7 +279,7 @@ export function ResultsMap({
         ref={container}
         className="map-canvas"
         role="application"
-        aria-label="Map of properties"
+        aria-label="Map of properties. The full list of results is also below."
       />
       {ready && mappedCount < properties.length && (
         <p className="fine-print map-note">
@@ -200,6 +289,33 @@ export function ResultsMap({
       )}
     </div>
   );
+}
+
+/// Mount a map only once it is actually scrolled into view.
+///
+/// The renderer is a third of a megabyte compressed. Most people reading a
+/// listing never reach the map, and mobile data in Nigeria is not free, so it
+/// is not downloaded until it is about to be looked at. `rootMargin` starts the
+/// load slightly before it appears, so scrolling does not wait for it.
+function useInView<T extends HTMLElement>(ref: React.RefObject<T | null>) {
+  const [inView, setInView] = useState(false);
+  useEffect(() => {
+    const element = ref.current;
+    if (inView || !element) return;
+    if (typeof IntersectionObserver === "undefined") {
+      setInView(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) setInView(true);
+      },
+      { rootMargin: "300px" },
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [ref, inView]);
+  return inView;
 }
 
 /// A single-property map, used on a listing page.
@@ -214,51 +330,43 @@ export function LocationMap({
 }) {
   const container = useRef<HTMLDivElement>(null);
   const [error, setError] = useState("");
+  const visible = useInView(container);
 
   useEffect(() => {
+    if (!visible) return;
     let cancelled = false;
-    let instance: MapKitMap | null = null;
-    mapkitReady()
-      .then((mapkit) => {
+    let instance: MapLibreMap | null = null;
+    mapsReady()
+      .then((maps) => {
         if (cancelled || !container.current) return;
-        if (!mapkit) {
+        if (!maps) {
           setError(
             mapsUnavailableReason() || "Maps are not available right now.",
           );
           return;
         }
-        const point = new mapkit.Coordinate(
-          coordinate.latitude,
-          coordinate.longitude,
-        );
-        instance = new mapkit.Map(container.current, {
-          showsCompass: mapkit.FeatureVisibility.Hidden,
-          showsScale: mapkit.FeatureVisibility.Adaptive,
-          isRotationAvailable: false,
+        instance = createMap(maps, container.current, {
+          center: coordinate,
+          // An approximate pin is shown at a wider zoom, because zooming into a
+          // snapped coordinate would imply a precision it does not have.
+          zoom: approximate ? 13.5 : 16,
         });
-        // An approximate pin is shown at a wider zoom, because zooming into a
-        // snapped coordinate would imply a precision it does not have.
-        instance.region = new mapkit.CoordinateRegion(
-          point,
-          new mapkit.CoordinateSpan(
-            approximate ? 0.02 : 0.005,
-            approximate ? 0.02 : 0.005,
-          ),
+        instance.addControl(
+          new maps.maplibre.NavigationControl({ showCompass: false }),
+          "top-right",
         );
-        const marker = new mapkit.MarkerAnnotation(point, {
-          title,
-          color: "#333822",
-        });
-        instance.addAnnotations([marker]);
+        new maps.maplibre.Marker({ color: PIN_COLOUR })
+          .setLngLat([coordinate.longitude, coordinate.latitude])
+          .addTo(instance);
       })
-      .catch((reason) => {
+      .catch((reason: unknown) => {
         if (!cancelled) setError((reason as Error).message);
       });
     return () => {
       cancelled = true;
-      instance?.destroy();
+      instance?.remove();
     };
-  }, [coordinate.latitude, coordinate.longitude, title, approximate]);
+  }, [coordinate.latitude, coordinate.longitude, title, approximate, visible]);
 
   if (error)
     return (
@@ -289,8 +397,9 @@ export function PinPicker({
   addressHint?: string;
 }) {
   const container = useRef<HTMLDivElement>(null);
-  const map = useRef<MapKitMap | null>(null);
-  const marker = useRef<MapKitAnnotation | null>(null);
+  const map = useRef<MapLibreMap | null>(null);
+  const marker = useRef<Marker | null>(null);
+  const runtime = useRef<MapsRuntime | null>(null);
   const change = useRef(onChange);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
@@ -299,59 +408,52 @@ export function PinPicker({
   const [described, setDescribed] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   const [unavailable, setUnavailable] = useState<string | null>(null);
+  const [searchable, setSearchable] = useState(false);
   const [manual, setManual] = useState({ latitude: "", longitude: "" });
   const listId = useId();
   change.current = onChange;
 
   useEffect(() => {
     let cancelled = false;
-    let instance: MapKitMap | null = null;
-    mapkitReady()
-      .then((mapkit) => {
+    let instance: MapLibreMap | null = null;
+    mapsReady()
+      .then((maps) => {
         if (cancelled || !container.current) return;
-        if (!mapkit) {
+        if (!maps) {
           setUnavailable(
             mapsUnavailableReason() || "Maps are not available right now.",
           );
           return;
         }
+        runtime.current = maps;
+        setSearchable(maps.search);
         const start = value ?? FALLBACK_CENTER;
-        instance = new mapkit.Map(container.current, {
-          showsUserLocationControl: true,
-          showsCompass: mapkit.FeatureVisibility.Hidden,
-          isRotationAvailable: false,
+        instance = createMap(maps, container.current, {
+          center: start,
+          zoom: value ? STREET_ZOOM : COUNTRY_ZOOM,
         });
-        instance.region = new mapkit.CoordinateRegion(
-          new mapkit.Coordinate(start.latitude, start.longitude),
-          new mapkit.CoordinateSpan(value ? 0.01 : 6, value ? 0.01 : 6),
+        instance.addControl(
+          new maps.maplibre.NavigationControl({ showCompass: false }),
+          "top-right",
         );
         // Tapping the map moves the pin, which is the gesture people try first.
-        instance.addEventListener("single-tap", (event) => {
-          const point = (event as { pointOnPage?: { x: number; y: number } })
-            .pointOnPage;
-          if (!point || !instance) return;
-          const converted = (
-            instance as unknown as {
-              convertPointOnPageToCoordinate: (point: {
-                x: number;
-                y: number;
-              }) => { latitude: number; longitude: number };
-            }
-          ).convertPointOnPageToCoordinate(point);
+        instance.on("click", (event) => {
           change.current({
-            latitude: converted.latitude,
-            longitude: converted.longitude,
+            latitude: event.lngLat.lat,
+            longitude: event.lngLat.lng,
           });
         });
         map.current = instance;
         setReady(true);
       })
-      .catch((reason) => {
+      .catch((reason: unknown) => {
         if (!cancelled) setUnavailable((reason as Error).message);
       });
     return () => {
       cancelled = true;
-      instance?.destroy();
+      marker.current?.remove();
+      marker.current = null;
+      instance?.remove();
       map.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -371,38 +473,29 @@ export function PinPicker({
 
   useEffect(() => {
     const instance = map.current;
-    if (!instance || !ready) return;
-    void mapkitReady().then((mapkit) => {
-      if (!mapkit || map.current !== instance) return;
-      if (marker.current) {
-        instance.removeAnnotations([marker.current]);
-        marker.current = null;
-      }
-      if (!value) return;
-      const point = new mapkit.Coordinate(value.latitude, value.longitude);
-      const created = new mapkit.MarkerAnnotation(point, {
-        title: "This property",
-        color: "#8a9a5b",
-        draggable: true,
-      });
-      // Dragging is the other gesture people try, so both are supported.
-      (
-        created as unknown as {
-          addEventListener?: (name: string, handler: () => void) => void;
-        }
-      ).addEventListener?.("drag-end", () => {
-        const moved = created.coordinate as {
-          latitude: number;
-          longitude: number;
-        };
-        change.current({
-          latitude: moved.latitude,
-          longitude: moved.longitude,
-        });
-      });
-      instance.addAnnotations([created]);
-      marker.current = created;
+    const maps = runtime.current;
+    if (!instance || !maps || !ready) return;
+    if (!value) {
+      marker.current?.remove();
+      marker.current = null;
+      return;
+    }
+    if (marker.current) {
+      marker.current.setLngLat([value.longitude, value.latitude]);
+      return;
+    }
+    // Dragging is the other gesture people try, so both are supported.
+    const created = new maps.maplibre.Marker({
+      color: SELECTED_COLOUR,
+      draggable: true,
+    })
+      .setLngLat([value.longitude, value.latitude])
+      .addTo(instance);
+    created.on("dragend", () => {
+      const moved = created.getLngLat();
+      change.current({ latitude: moved.lat, longitude: moved.lng });
     });
+    marker.current = created;
   }, [value, ready]);
 
   useEffect(() => {
@@ -442,25 +535,26 @@ export function PinPicker({
     }
   }
 
-  // Searching needs Apple Maps; the browser's own location and typed
-  // coordinates do not. When the map cannot load, the ways that still work stay
-  // available and the manual entry opens by itself, so a lister is never
-  // blocked from publishing because a map provider is unreachable.
+  // Searching needs the geocoder; the browser's own location, tapping the map
+  // and typed coordinates do not. When either the map or the geocoder is
+  // unavailable, the ways that still work stay available and the manual entry
+  // opens by itself, so a lister is never blocked from publishing because a
+  // third party is unreachable.
   const mapAvailable = !unavailable;
   return (
     <div className="pin-picker">
       <div className="pin-search">
         <label>
-          {mapAvailable
+          {searchable
             ? "Find the address on the map"
-            : "Find the address (search needs maps, which are unavailable)"}
+            : "Find the address (address search is unavailable)"}
           <div className="pin-search-row">
             <input
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               placeholder={addressHint || "e.g. 12 Admiralty Way, Lekki"}
               aria-describedby={listId}
-              disabled={!mapAvailable}
+              disabled={!searchable}
               onKeyDown={(event) => {
                 if (event.key === "Enter") {
                   event.preventDefault();
@@ -471,7 +565,7 @@ export function PinPicker({
             <button
               type="button"
               className="button outline"
-              disabled={!mapAvailable || searching || query.trim().length < 3}
+              disabled={!searchable || searching || query.trim().length < 3}
               onClick={() => void find(query)}
             >
               <SearchIcon size={15} /> {searching ? "Searching…" : "Search"}
@@ -604,8 +698,8 @@ export function PinPicker({
         ) : (
           <p className="fine-print">
             {mapAvailable
-              ? "Search for the address, press \u201cUse my location\u201d, or tap the map to drop the pin. Drag the pin to adjust it."
-              : "Press \u201cUse my location\u201d while you are at the property, or enter its coordinates."}
+              ? `${searchable ? "Search for the address, press" : "Press"} “Use my location”, or tap the map to drop the pin. Drag the pin to adjust it.`
+              : "Press “Use my location” while you are at the property, or enter its coordinates."}
           </p>
         )}
       </div>

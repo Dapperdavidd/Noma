@@ -114,32 +114,34 @@ if (!resend)
     "Resend is not configured; verification and recovery email delivery will be unavailable.",
   );
 
-// Apple Maps. All three settings are needed together: a partial set would let
-// the API try to sign a token and fail at request time instead of at deploy.
-const mapkit = [
-  "APPLE_MAPKIT_KEY_ID",
-  "APPLE_MAPKIT_TEAM_ID",
-  "APPLE_MAPKIT_PRIVATE_KEY",
-];
-const configuredMapkit = mapkit.filter((key) => values.get(key));
-if (configuredMapkit.length && configuredMapkit.length !== mapkit.length)
-  errors.push(
-    "Apple Maps is partially configured; provide the key id, team id and private key together.",
-  );
-if (configuredMapkit.length === mapkit.length) {
-  const key = values.get("APPLE_MAPKIT_PRIVATE_KEY") || "";
-  if (!key.includes("BEGIN PRIVATE KEY"))
-    errors.push(
-      "APPLE_MAPKIT_PRIVATE_KEY must be the contents of the .p8 key, including its BEGIN PRIVATE KEY line.",
+// Maps. Tiles need no credentials, so the checks here are about a deployment
+// that has deliberately changed provider or turned maps off, and about the
+// optional geocoding key.
+const styleUrl = values.get("MAP_STYLE_URL");
+if (styleUrl) {
+  const parsed = httpsUrl(styleUrl, "MAP_STYLE_URL");
+  // The content security policy is derived from this origin, so a path-only or
+  // relative value would silently fall back to the public tile host.
+  if (parsed && !parsed.pathname.endsWith(".json") && parsed.pathname === "/")
+    warnings.push(
+      "MAP_STYLE_URL has no path; most tile servers expect a style URL such as /styles/bright.",
     );
-  const origin = values.get("APPLE_MAPKIT_ORIGIN");
-  if (origin) httpsUrl(origin, "APPLE_MAPKIT_ORIGIN");
-} else if (!configuredMapkit.length) {
-  // A partial set is already an error above; do not also call it unconfigured.
-  warnings.push(
-    "Apple Maps is not configured; maps, address search and map search will be unavailable, and listers will have to type coordinates.",
-  );
+  if (!values.get("MAP_ATTRIBUTION"))
+    warnings.push(
+      "MAP_STYLE_URL points at a different tile provider but MAP_ATTRIBUTION is unset; the default credit may no longer be accurate, and tile licences require correct attribution.",
+    );
 }
+if (values.get("MAP_TILES_DISABLED") === "true")
+  warnings.push(
+    "MAP_TILES_DISABLED is true, so no maps will be drawn; search falls back to list views and listers must type coordinates.",
+  );
+else if (values.get("MAP_TILES_DISABLED"))
+  errors.push('MAP_TILES_DISABLED must be "true" or be left unset.');
+
+if (!values.get("GEOAPIFY_API_KEY"))
+  warnings.push(
+    "GEOAPIFY_API_KEY is not set, so address search in the listing form is unavailable. Maps still work; listers place pins by tapping the map, using their location, or typing coordinates.",
+  );
 
 // Paid features are deliberately off before launch, so this is a statement of
 // where things stand rather than a problem to fix.

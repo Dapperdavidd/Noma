@@ -1,12 +1,22 @@
-// Apple Maps (MapKit JS).
+// Maps, drawn with MapLibre GL JS.
 //
-// The browser draws the maps and resolves addresses, so a visitor's search text
-// goes to Apple rather than through NOMA, and NOMA holds no map vendor key in
-// the page. The API issues a short-lived signed token; this module loads MapKit
-// JS once, hands it the token, and refreshes it before it expires.
+// Tiles come from an OpenStreetMap-based vector tile host that needs no account
+// and no key, so there is nothing secret in the page and no per-view cost to
+// watch. The renderer is bundled with the app and loaded as its own chunk the
+// first time a map is shown, so a visitor who never opens a map never downloads
+// it.
+//
+// Address search and reverse geocoding go through NOMA's own API rather than
+// straight to a geocoder: the key stays on the server, and both endpoints
+// require a signed-in account so the free daily allowance cannot be spent by
+// anonymous traffic.
 
-const SCRIPT_URL = "https://cdn.apple-mapkit.com/mk/5.x.x/mapkit.core.js";
-const LIBRARIES = "map,annotations,services,geojson";
+import type {
+  GeoJSONSource,
+  Map as MapLibreMap,
+  Marker,
+  StyleSpecification,
+} from "maplibre-gl";
 
 export type Coordinate = { latitude: number; longitude: number };
 
@@ -23,184 +33,59 @@ export type PlaceResult = {
   coordinate: Coordinate;
 };
 
-// A deliberately small surface for the parts of MapKit JS this app uses, so a
-// missing upstream type package cannot silently turn everything into `any`.
-type MapKitAnnotation = {
-  coordinate: unknown;
-  title: string;
-  subtitle?: string;
-  clusteringIdentifier?: string | null;
-  color?: string;
-  glyphText?: string;
-  data?: unknown;
-  addEventListener?: (name: string, handler: () => void) => void;
+/// The module, once loaded, together with the configuration the server holds.
+export type MapsRuntime = {
+  maplibre: typeof import("maplibre-gl");
+  styleUrl: string;
+  attribution: string;
+  /// False when no geocoding key is set, which hides address search and leaves
+  /// the other ways of placing a pin in place.
+  search: boolean;
 };
 
-type MapKitMap = {
-  region: unknown;
-  center: unknown;
-  showsUserLocationControl: boolean;
-  showsCompass: string;
-  showsScale: string;
-  isRotationAvailable: boolean;
-  colorScheme: string;
-  addAnnotations: (annotations: MapKitAnnotation[]) => void;
-  removeAnnotations: (annotations: MapKitAnnotation[]) => void;
-  annotations: MapKitAnnotation[];
-  addEventListener: (name: string, handler: (event: unknown) => void) => void;
-  removeEventListener: (
-    name: string,
-    handler: (event: unknown) => void,
-  ) => void;
-  setRegionAnimated: (region: unknown, animate?: boolean) => void;
-  showItems: (items: MapKitAnnotation[], options?: unknown) => void;
-  destroy: () => void;
-  element: HTMLElement;
-};
-
-type MapKit = {
-  init: (options: {
-    authorizationCallback: (done: (token: string) => void) => void;
-    language?: string;
-  }) => void;
-  Map: new (element: HTMLElement, options?: unknown) => MapKitMap;
-  Coordinate: new (latitude: number, longitude: number) => unknown;
-  CoordinateRegion: new (center: unknown, span: unknown) => unknown;
-  CoordinateSpan: new (
-    latitudeDelta: number,
-    longitudeDelta: number,
-  ) => unknown;
-  BoundingRegion: new (
-    northLatitude: number,
-    eastLongitude: number,
-    southLatitude: number,
-    westLongitude: number,
-  ) => { toCoordinateRegion: () => unknown };
-  MarkerAnnotation: new (
-    coordinate: unknown,
-    options?: unknown,
-  ) => MapKitAnnotation;
-  Geocoder: new (options?: unknown) => {
-    lookup: (
-      place: string,
-      callback: (error: unknown, data: { results?: RawPlace[] }) => void,
-      options?: unknown,
-    ) => void;
-    reverseLookup: (
-      coordinate: unknown,
-      callback: (error: unknown, data: { results?: RawPlace[] }) => void,
-    ) => void;
-  };
-  Search: new (options?: unknown) => {
-    search: (
-      query: string,
-      callback: (error: unknown, data: { places?: RawPlace[] }) => void,
-      options?: unknown,
-    ) => void;
-  };
-  FeatureVisibility: { Hidden: string; Adaptive: string; Visible: string };
-  ColorSchemes?: { Light: string; Dark: string };
-};
-
-type RawPlace = {
-  name?: string;
-  formattedAddress?: string;
-  fullThoroughfare?: string;
-  locality?: string;
-  administrativeArea?: string;
-  coordinate: { latitude: number; longitude: number };
-};
-
-declare global {
-  interface Window {
-    mapkit?: MapKit;
-  }
-}
-
-type TokenResponse = {
+type ConfigResponse = {
   configured: boolean;
-  token?: string;
-  expires_in?: number;
+  style_url?: string;
+  attribution?: string;
+  search?: boolean;
   reason?: string;
 };
 
-let loading: Promise<MapKit | null> | null = null;
-let cachedToken: { value: string; expiresAt: number } | null = null;
-/// Set once the API says Apple Maps is not configured, so the app stops asking
-/// and shows its fallback instead of retrying on every map it renders.
+let loading: Promise<MapsRuntime | null> | null = null;
+/// Set once the API says maps are turned off, so the app stops asking and shows
+/// its fallback instead of retrying on every map it renders.
 let unavailableReason: string | null = null;
+let runtime: MapsRuntime | null = null;
 
-async function fetchToken(): Promise<string | null> {
-  if (cachedToken && cachedToken.expiresAt > Date.now() + 60_000)
-    return cachedToken.value;
-  const response = await fetch("/api/v1/maps/token", {
-    credentials: "include",
-  });
-  if (!response.ok) throw new Error("Maps are unavailable right now.");
-  const body = (await response.json()) as TokenResponse;
-  if (!body.configured || !body.token) {
-    unavailableReason =
-      body.reason || "Maps are not configured for this deployment.";
-    return null;
-  }
-  cachedToken = {
-    value: body.token,
-    // Refresh a little before the real expiry so a long session never shows a
-    // map that silently stops loading tiles.
-    expiresAt: Date.now() + (body.expires_in ?? 1800) * 1000 - 120_000,
-  };
-  return cachedToken.value;
-}
-
-function loadScript(): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const existing = document.querySelector<HTMLScriptElement>(
-      `script[data-noma-mapkit]`,
-    );
-    if (existing) {
-      if (window.mapkit) return resolve();
-      existing.addEventListener("load", () => resolve());
-      existing.addEventListener("error", () =>
-        reject(new Error("Maps could not be loaded.")),
-      );
-      return;
-    }
-    const script = document.createElement("script");
-    script.src = SCRIPT_URL;
-    script.crossOrigin = "anonymous";
-    script.async = true;
-    script.dataset.nomaMapkit = "true";
-    script.dataset.libraries = LIBRARIES;
-    script.addEventListener("load", () => resolve());
-    script.addEventListener("error", () =>
-      reject(new Error("Maps could not be loaded.")),
-    );
-    document.head.appendChild(script);
-  });
-}
-
-/// Load and initialise MapKit JS once per page. Returns null when Apple Maps
-/// is not configured on the server, which callers treat as "show the fallback",
-/// not as an error.
-export function mapkitReady(): Promise<MapKit | null> {
+/// Load the renderer and the server's map configuration once per page.
+///
+/// Returns null when maps are turned off for the deployment, which callers
+/// treat as "show the fallback", not as an error.
+export function mapsReady(): Promise<MapsRuntime | null> {
   if (unavailableReason) return Promise.resolve(null);
   if (!loading) {
     loading = (async () => {
-      const token = await fetchToken();
-      if (!token) return null;
-      await loadScript();
-      const mapkit = window.mapkit;
-      if (!mapkit) throw new Error("Maps could not be loaded.");
-      mapkit.init({
-        authorizationCallback: (done) => {
-          // Called again whenever MapKit needs a fresh token.
-          fetchToken()
-            .then((next) => done(next ?? token))
-            .catch(() => done(token));
-        },
-        language: "en-NG",
+      const response = await fetch("/api/v1/maps/config", {
+        credentials: "include",
       });
-      return mapkit;
+      if (!response.ok) throw new Error("Maps are unavailable right now.");
+      const body = (await response.json()) as ConfigResponse;
+      if (!body.configured || !body.style_url) {
+        unavailableReason =
+          body.reason || "Maps are not configured for this deployment.";
+        return null;
+      }
+      // Loaded here rather than at the top of the module so the renderer and
+      // its style sheet are a separate chunk.
+      const maplibre = await import("maplibre-gl");
+      await import("maplibre-gl/dist/maplibre-gl.css");
+      runtime = {
+        maplibre,
+        styleUrl: body.style_url,
+        attribution: body.attribution || "",
+        search: body.search === true,
+      };
+      return runtime;
     })().catch((error) => {
       // Allow a later attempt rather than wedging maps for the whole session.
       loading = null;
@@ -214,41 +99,74 @@ export function mapsUnavailableReason(): string | null {
   return unavailableReason;
 }
 
-function normalise(place: RawPlace): PlaceResult {
-  const parts = [
-    place.fullThoroughfare,
-    place.locality,
-    place.administrativeArea,
-  ].filter(Boolean);
+/// Whether address search will work, for copy that has to be written before a
+/// map has been loaded. Pessimistic until the configuration is known.
+export function searchAvailable(): boolean {
+  return runtime?.search === true;
+}
+
+/// Build a map on an element with the settings every NOMA map shares.
+export function createMap(
+  maps: MapsRuntime,
+  container: HTMLElement,
+  options: {
+    center: Coordinate;
+    zoom: number;
+    interactive?: boolean;
+  },
+): MapLibreMap {
+  const map = new maps.maplibre.Map({
+    container,
+    style: maps.styleUrl,
+    center: [options.center.longitude, options.center.latitude],
+    zoom: options.zoom,
+    interactive: options.interactive !== false,
+    // The tile licence requires crediting OpenStreetMap and the tile producer.
+    // `compact` keeps it to a corner button on a phone, where a full line of
+    // credit would cover the map, but it is always present either way.
+    attributionControl: { compact: true, customAttribution: maps.attribution },
+    // Rotating a map of a city adds nothing here and makes a dragged pin harder
+    // to place accurately.
+    pitchWithRotate: false,
+    rollEnabled: false,
+    dragRotate: false,
+    touchPitch: false,
+    // Nigeria is comfortably inside this, and it stops a stray gesture throwing
+    // the view out to an empty ocean.
+    maxZoom: 19,
+  });
+  map.touchZoomRotate?.disableRotation();
+  map.keyboard?.enable();
+  return map;
+}
+
+/// The visible rectangle, in the shape the search API expects.
+export function regionOf(map: MapLibreMap): MapRegion | null {
+  const bounds = map.getBounds();
+  if (!bounds) return null;
   return {
-    name: place.name || parts[0] || "Selected location",
-    address: place.formattedAddress || parts.join(", "),
-    coordinate: {
-      latitude: place.coordinate.latitude,
-      longitude: place.coordinate.longitude,
-    },
+    north: bounds.getNorth(),
+    south: bounds.getSouth(),
+    east: bounds.getEast(),
+    west: bounds.getWest(),
   };
 }
 
-/// Find candidate places for a typed address. Biased to Nigeria, because that
-/// is where NOMA operates and an unbiased search returns the wrong Ikeja.
+/// Find candidate places for a typed address.
+///
+/// Returns an empty list rather than throwing when search is not configured,
+/// because the pin picker offers other ways to place a pin.
 export async function searchPlaces(query: string): Promise<PlaceResult[]> {
   const trimmed = query.trim();
   if (trimmed.length < 3) return [];
-  const mapkit = await mapkitReady();
-  if (!mapkit) return [];
-  const search = new mapkit.Search({
-    region: new mapkit.CoordinateRegion(
-      new mapkit.Coordinate(9.082, 8.6753),
-      new mapkit.CoordinateSpan(12, 12),
-    ),
-  });
-  return new Promise((resolve) => {
-    search.search(trimmed, (error, data) => {
-      if (error || !data?.places) return resolve([]);
-      resolve(data.places.slice(0, 6).map(normalise));
-    });
-  });
+  const response = await fetch(
+    `/api/v1/maps/search?q=${encodeURIComponent(trimmed)}`,
+    { credentials: "include" },
+  );
+  if (response.status === 503) return [];
+  if (!response.ok) throw new Error("That address could not be searched for.");
+  const body = (await response.json()) as { data?: PlaceResult[] };
+  return body.data ?? [];
 }
 
 /// Describe a dropped pin in words, so a lister can confirm they put it on the
@@ -256,18 +174,21 @@ export async function searchPlaces(query: string): Promise<PlaceResult[]> {
 export async function describeCoordinate(
   coordinate: Coordinate,
 ): Promise<string | null> {
-  const mapkit = await mapkitReady();
-  if (!mapkit) return null;
-  const geocoder = new mapkit.Geocoder({ getsUserLocation: false });
-  return new Promise((resolve) => {
-    geocoder.reverseLookup(
-      new mapkit.Coordinate(coordinate.latitude, coordinate.longitude),
-      (error, data) => {
-        const first = data?.results?.[0];
-        resolve(error || !first ? null : normalise(first).address);
-      },
-    );
+  const query = new URLSearchParams({
+    latitude: coordinate.latitude.toFixed(6),
+    longitude: coordinate.longitude.toFixed(6),
   });
+  try {
+    const response = await fetch(`/api/v1/maps/describe?${query}`, {
+      credentials: "include",
+    });
+    if (!response.ok) return null;
+    const body = (await response.json()) as { address?: string | null };
+    return body.address ?? null;
+  } catch {
+    // A description is a convenience; failing to get one must not block a pin.
+    return null;
+  }
 }
 
 /// Ask the browser for the visitor's position. Always a deliberate action: this
@@ -295,15 +216,20 @@ export function currentPosition(): Promise<Coordinate> {
   });
 }
 
-/// A link that opens Apple Maps with directions to a point, which works on
-/// iPhone, iPad and Mac and falls back to the Apple Maps website elsewhere.
+/// A link that opens directions to a point in whichever maps application the
+/// device uses. Google Maps' universal URL needs no key and is what most people
+/// in Nigeria already have installed; on iOS it opens the Google Maps app when
+/// it is present and the website otherwise.
 export function directionsUrl(coordinate: Coordinate, label?: string) {
   const query = new URLSearchParams({
-    daddr: `${coordinate.latitude},${coordinate.longitude}`,
-    dirflg: "d",
+    api: "1",
+    destination: `${coordinate.latitude},${coordinate.longitude}`,
   });
-  if (label) query.set("q", label);
-  return `https://maps.apple.com/?${query}`;
+  // The label is accepted so callers read naturally, but it is deliberately not
+  // sent: this URL form navigates to the coordinates, and passing a name as
+  // well makes some clients search for the name instead and land elsewhere.
+  void label;
+  return `https://www.google.com/maps/dir/?${query}`;
 }
 
-export type { MapKit, MapKitMap, MapKitAnnotation };
+export type { GeoJSONSource, MapLibreMap, Marker, StyleSpecification };

@@ -2691,6 +2691,48 @@ form .amenity-picker input {
 .map-canvas.pin-canvas {
   height: 360px;
 }
+
+/* The map renderer ships its own controls. NOMA's global button rules would
+   otherwise restyle them into something that no longer fits its own icons, so
+   they are reset back inside the map only. */
+.map-canvas .maplibregl-ctrl button {
+  width: 29px;
+  height: 29px;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  font: inherit;
+  letter-spacing: normal;
+  text-transform: none;
+  background-color: #fff;
+  color: inherit;
+  box-shadow: none;
+}
+.map-canvas .maplibregl-ctrl button:hover {
+  background-color: #f2f2f0;
+}
+/* A visible focus ring on the map's own controls, which are reachable by
+   keyboard like any other control on the page. */
+.map-canvas .maplibregl-ctrl button:focus-visible {
+  outline: 3px solid var(--accent-strong, #333822);
+  outline-offset: 1px;
+  z-index: 1;
+}
+/* The tile licence requires the credit to be legible, and NOMA's own contrast
+   floor applies to it as much as to anything else. */
+.map-canvas .maplibregl-ctrl-attrib {
+  background: rgba(255, 255, 255, 0.92);
+}
+.map-canvas .maplibregl-ctrl-attrib,
+.map-canvas .maplibregl-ctrl-attrib a {
+  color: #41463a;
+  font-size: 11px;
+}
+.map-canvas .maplibregl-ctrl-attrib a {
+  text-decoration: underline;
+}
 .map-panel {
   position: relative;
   margin-bottom: 1.5rem;

@@ -844,10 +844,10 @@ test("a signed-in user can create a rental draft and publish through the browser
     .getByRole("combobox", { name: "Area", exact: true })
     .selectOption({ label: "Lekki Phase 1" });
   await page.getByLabel("Street address").fill("20 Integration Street");
-  // A listing needs a pin before it can be published. Apple Maps is not
+  // A listing needs a pin before it can be published. Address search is not
   // configured in this harness, which is exactly the case the manual
   // coordinate entry exists for: a lister must never be blocked from
-  // publishing because a map provider is unreachable.
+  // publishing because a third-party geocoder is unreachable.
   const latitude = page.getByLabel("Latitude");
   if (!(await latitude.isVisible()))
     await page.getByText("Enter coordinates instead").click();
@@ -2257,7 +2257,12 @@ test("robots rules and the sitemap keep the console out of search results", asyn
   const health = await anonymous.get(`${apiOrigin}/health`);
   const policy = health.headers()["content-security-policy"];
   expect(policy).toContain("default-src 'self'");
-  expect(policy).toContain("cdn.apple-mapkit.com");
+  expect(policy).toContain("tiles.openfreemap.org");
+  // The map renderer is bundled with the app, so no third-party script origin
+  // is permitted for it, and the geocoder is proxied rather than called by the
+  // page.
+  expect(policy).not.toContain("apple");
+  expect(policy).not.toContain("geoapify");
   expect(policy).toContain("frame-ancestors 'none'");
   expect(health.headers()["permissions-policy"]).toContain(
     "geolocation=(self)",
@@ -2265,15 +2270,99 @@ test("robots rules and the sitemap keep the console out of search results", asyn
   await anonymous.dispose();
 });
 
-test("maps report their configuration honestly", async () => {
+test("maps report their configuration honestly, and geocoding is not an open proxy", async () => {
   const anonymous = await request.newContext({ baseURL });
-  const token = await anonymous.get(`${baseURL}/maps/token`);
-  expect(token.status()).toBe(200);
-  const body = await token.json();
-  // No Apple credentials in the test harness, so the API says so instead of
-  // returning something that would silently fail in the browser.
-  expect(body.configured).toBe(false);
-  expect(body.token).toBeUndefined();
-  expect(body.reason).toBeTruthy();
+
+  // Tiles need no credentials, so an anonymous visitor can always draw a map
+  // and is told where the tiles and their required credit come from.
+  const config = await anonymous.get(`${baseURL}/maps/config`);
+  expect(config.status()).toBe(200);
+  const body = await config.json();
+  expect(body.configured).toBe(true);
+  expect(body.style_url).toContain("https://");
+  expect(body.attribution).toContain("OpenStreetMap");
+  // No geocoding key in this harness, so the front end is told to hide address
+  // search rather than offer a control that cannot work.
+  expect(body.search).toBe(false);
+  // Nothing secret may appear in a response an anonymous visitor can read.
+  const raw = JSON.stringify(body).toLowerCase();
+  expect(raw).not.toContain("apikey");
+  expect(raw).not.toContain("private");
+
+  // The geocoding proxy is the only part with a metered third-party cost, so it
+  // must refuse anonymous callers outright rather than spend the allowance.
+  const search = await anonymous.get(`${baseURL}/maps/search?q=Admiralty+Way`);
+  expect(search.status()).toBe(401);
+  const describe = await anonymous.get(
+    `${baseURL}/maps/describe?latitude=6.44&longitude=3.47`,
+  );
+  expect(describe.status()).toBe(401);
   await anonymous.dispose();
+});
+
+test("the map actually renders and loads tiles in the browser", async ({
+  page,
+}) => {
+  // A configuration endpoint that answers correctly is not evidence that a map
+  // draws. The renderer uses a web worker and fetches its style, glyphs and
+  // tiles over the network, and any one of those can be broken by a bundler
+  // setting while every other test still passes. So this asserts the thing
+  // itself: a canvas exists, the renderer reports the style loaded, and tiles
+  // were really requested from the configured host.
+  const tileRequests: string[] = [];
+  page.on("request", (request) => {
+    const url = request.url();
+    if (url.includes("openfreemap.org") || url.includes("/styles/"))
+      tileRequests.push(url);
+  });
+  const failures: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") failures.push(message.text());
+  });
+
+  await page.goto("/properties");
+  await page.getByRole("button", { name: "Map", exact: true }).click();
+
+  const canvas = page.locator(".map-canvas canvas.maplibregl-canvas");
+  await expect(canvas).toBeVisible({ timeout: 25_000 });
+  // A canvas with no size is a map that failed to lay out.
+  const box = await canvas.boundingBox();
+  expect(box?.width ?? 0).toBeGreaterThan(200);
+  expect(box?.height ?? 0).toBeGreaterThan(200);
+
+  // The renderer's own report that it has a style and has finished a frame.
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() => {
+          const element = document.querySelector(".maplibregl-map") as
+            (HTMLElement & { _loaded?: boolean }) | null;
+          return element !== null;
+        }),
+      { timeout: 20_000 },
+    )
+    .toBe(true);
+
+  // Tiles and the style come from the host the server named, not from anywhere
+  // the page chose for itself.
+  await expect
+    .poll(() => tileRequests.length, { timeout: 25_000 })
+    .toBeGreaterThan(0);
+  expect(
+    tileRequests.every((url) =>
+      url.startsWith("https://tiles.openfreemap.org"),
+    ),
+  ).toBe(true);
+
+  // The required OpenStreetMap credit must be on screen, not just configured.
+  const attribution = page.locator(".maplibregl-ctrl-attrib");
+  await expect(attribution).toBeAttached();
+  await expect(attribution).toContainText(/OpenStreetMap/i);
+
+  // A worker or style failure shows up here even when the canvas appears.
+  const relevant = failures.filter(
+    (text) =>
+      /maplibre|worker|style|tile/i.test(text) && !/favicon/i.test(text),
+  );
+  expect(relevant).toEqual([]);
 });

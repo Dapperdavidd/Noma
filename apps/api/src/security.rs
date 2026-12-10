@@ -73,6 +73,36 @@ impl RateLimiter {
         true
     }
 }
+/// The origin the browser fetches map tiles from.
+///
+/// Derived from the configured style URL so that self-hosting the tiles keeps
+/// the policy correct without a second setting to remember. Anything that is
+/// not a parseable absolute URL falls back to the public tile host rather than
+/// widening the policy.
+const DEFAULT_TILE_ORIGIN: &str = "https://tiles.openfreemap.org";
+
+/// Pure so it can be tested without touching the process environment, which
+/// every other test in this binary shares.
+fn tile_origin_of(configured: Option<&str>) -> String {
+    let Some(value) = configured
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .and_then(|value| value.split_once("://"))
+        .and_then(|(scheme, rest)| {
+            let host = rest.split('/').next().unwrap_or_default();
+            (matches!(scheme, "https" | "http") && !host.is_empty())
+                .then(|| format!("{scheme}://{host}"))
+        })
+    else {
+        return DEFAULT_TILE_ORIGIN.to_owned();
+    };
+    value
+}
+
+fn tile_origin() -> String {
+    tile_origin_of(std::env::var("MAP_STYLE_URL").ok().as_deref())
+}
+
 /// The response headers that constrain what a page served by NOMA may do.
 ///
 /// Each allowance below exists for one named feature. Anything not listed is
@@ -81,20 +111,21 @@ impl RateLimiter {
 /// `transport_security` adds HSTS. It is only meaningful over HTTPS and is
 /// actively unhelpful for a local HTTP setup, so the caller decides.
 pub fn security_headers(transport_security: bool) -> Vec<(&'static str, String)> {
-    // Apple serves MapKit JS from its own hosts and runs part of it in a web
-    // worker created from a blob, so both are allowed explicitly rather than by
-    // relaxing the whole policy.
-    const APPLE: &str =
-        "https://cdn.apple-mapkit.com https://*.apple-mapkit.com https://*.apple.com";
+    // Maps are drawn in the page by MapLibre, which is bundled with the app, so
+    // no third-party script is allowed for them. What it does need is the tile
+    // host it fetches styles, tiles, glyphs and sprites from, and a web worker
+    // created from a blob. Address search is proxied through this API, so the
+    // geocoder is not an origin the page ever talks to.
+    let tiles = tile_origin();
     const GOOGLE: &str = "https://accounts.google.com";
 
     let policy = [
         "default-src 'self'".to_owned(),
-        format!("script-src 'self' blob: {APPLE} {GOOGLE} https://apis.google.com"),
-        format!("connect-src 'self' {APPLE} {GOOGLE} https://api.cloudinary.com"),
+        format!("script-src 'self' blob: {GOOGLE} https://apis.google.com"),
+        format!("connect-src 'self' {tiles} {GOOGLE} https://api.cloudinary.com"),
         // Listing photography is served by an image host, and the style sheet
         // for the web fonts is loaded from Google Fonts.
-        format!("img-src 'self' data: blob: https: {APPLE}"),
+        format!("img-src 'self' data: blob: https: {tiles}"),
         "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com".to_owned(),
         "font-src 'self' https://fonts.gstatic.com".to_owned(),
         "media-src 'self' blob: https:".to_owned(),
@@ -154,8 +185,12 @@ mod tests {
             .map(|(_, value)| value.clone())
             .expect("a content security policy is always sent");
         // Maps, sign-in, uploads, fonts and video embeds.
-        assert!(policy.contains("https://cdn.apple-mapkit.com"));
+        assert!(policy.contains("https://tiles.openfreemap.org"));
         assert!(policy.contains("blob:"));
+        // The map renderer ships with the app; no third-party script origin is
+        // allowed for it, and the geocoder is proxied rather than called here.
+        assert!(!policy.contains("apple"));
+        assert!(!policy.contains("geoapify"));
         assert!(policy.contains("https://accounts.google.com"));
         assert!(policy.contains("https://api.cloudinary.com"));
         assert!(policy.contains("https://fonts.gstatic.com"));
@@ -166,6 +201,30 @@ mod tests {
         assert!(policy.contains("base-uri 'self'"));
         assert!(!policy.contains("unsafe-eval"));
         assert!(!policy.contains("script-src 'self' 'unsafe-inline'"));
+    }
+
+    #[test]
+    fn a_self_hosted_tile_origin_replaces_the_public_one_in_the_policy() {
+        // Only the origin, never the path.
+        assert_eq!(
+            tile_origin_of(Some("https://tiles.noma.example/styles/x.json")),
+            "https://tiles.noma.example"
+        );
+        assert_eq!(
+            tile_origin_of(Some("http://localhost:8081/styles/x.json")),
+            "http://localhost:8081"
+        );
+        // Anything that is not a usable absolute URL must not widen the policy.
+        for bad in [
+            "tiles.noma.example",
+            "",
+            "   ",
+            "ftp://tiles.example",
+            "https://",
+        ] {
+            assert_eq!(tile_origin_of(Some(bad)), DEFAULT_TILE_ORIGIN, "{bad}");
+        }
+        assert_eq!(tile_origin_of(None), DEFAULT_TILE_ORIGIN);
     }
 
     #[test]
