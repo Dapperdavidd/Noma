@@ -126,10 +126,9 @@ if (styleUrl) {
     warnings.push(
       "MAP_STYLE_URL has no path; most tile servers expect a style URL such as /styles/bright.",
     );
-  if (!values.get("MAP_ATTRIBUTION"))
-    warnings.push(
-      "MAP_STYLE_URL points at a different tile provider but MAP_ATTRIBUTION is unset; the default credit may no longer be accurate, and tile licences require correct attribution.",
-    );
+  warnings.push(
+    "MAP_STYLE_URL points at a tile provider other than the default. Confirm that style declares the attribution its sources require, and set MAP_ATTRIBUTION only if it does not.",
+  );
 }
 if (values.get("MAP_TILES_DISABLED") === "true")
   warnings.push(

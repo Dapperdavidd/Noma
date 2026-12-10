@@ -89,6 +89,10 @@ export function ResultsMap({
   const regionHandler = useRef(onRegionChange);
   const selectHandler = useRef(onSelect);
   const latest = useRef({ properties, selectedId });
+  const runtime = useRef<MapsRuntime | null>(null);
+  /// Set once the view has been framed around the first results, so later
+  /// pages do not yank the map back from wherever the person moved it.
+  const framed = useRef(false);
   const [error, setError] = useState("");
   const [ready, setReady] = useState(false);
   regionHandler.current = onRegionChange;
@@ -107,6 +111,7 @@ export function ResultsMap({
           );
           return;
         }
+        runtime.current = maps;
         instance = createMap(maps, container.current, {
           center: center ?? FALLBACK_CENTER,
           zoom: center ? CITY_ZOOM : COUNTRY_ZOOM,
@@ -258,6 +263,36 @@ export function ResultsMap({
       zoom: CITY_ZOOM,
     });
   }, [center, ready]);
+
+  // Frame the results the first time they arrive. Opening on the whole country
+  // when every result is in one city means the person's first action is always
+  // to zoom in. Only done once, and never when the person has chosen a point
+  // to search from or has already moved the map, because overriding a view
+  // somebody deliberately set is worse than a bad default.
+  useEffect(() => {
+    const instance = map.current;
+    const maps = runtime.current;
+    if (!instance || !maps || !ready || center || framed.current) return;
+    const points = properties
+      .map(coordinatesOf)
+      .filter((pin): pin is Coordinate => pin !== null);
+    if (!points.length) return;
+    framed.current = true;
+    if (points.length === 1) {
+      instance.easeTo({
+        center: [points[0].longitude, points[0].latitude],
+        zoom: CITY_ZOOM,
+      });
+      return;
+    }
+    const bounds = new maps.maplibre.LngLatBounds();
+    for (const pin of points) bounds.extend([pin.longitude, pin.latitude]);
+    instance.fitBounds(bounds, {
+      padding: 64,
+      maxZoom: CITY_ZOOM,
+      duration: 600,
+    });
+  }, [properties, ready, center]);
 
   const mappedCount = properties.filter(
     (property) => coordinatesOf(property) !== null,

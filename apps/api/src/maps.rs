@@ -33,11 +33,6 @@ const APPROXIMATE_GRID_DEGREES: f64 = 0.005;
 /// front end.
 const DEFAULT_STYLE_URL: &str = "https://tiles.openfreemap.org/styles/bright";
 
-/// Shown on every map. The tile licence requires crediting OpenStreetMap and
-/// the tile producer, so this travels with the style rather than being left to
-/// whichever component happens to draw a map.
-const DEFAULT_ATTRIBUTION: &str = "\u{a9} <a href=\"https://openfreemap.org\" target=\"_blank\" rel=\"noreferrer\">OpenFreeMap</a> \u{a9} <a href=\"https://www.openmaptiles.org/\" target=\"_blank\" rel=\"noreferrer\">OpenMapTiles</a> Data from <a href=\"https://www.openstreetmap.org/copyright\" target=\"_blank\" rel=\"noreferrer\">OpenStreetMap</a>";
-
 /// Most results a geocoding lookup may return, so one typed character cannot
 /// pull a long list through the proxy.
 const SEARCH_RESULTS: usize = 6;
@@ -130,7 +125,12 @@ pub async fn config() -> Result<HttpResponse, ApiError> {
         .json(json!({
             "configured": true,
             "style_url": style,
-            "attribution": env("MAP_ATTRIBUTION").unwrap_or_else(|| DEFAULT_ATTRIBUTION.to_owned()),
+            // Empty by default: a well-formed vector style declares the
+            // credit its own sources require, and the renderer displays it.
+            // Adding a second copy here is how the credit ends up printed
+            // twice. This carries a value only when an operator sets one, for
+            // a style that does not declare its own.
+            "attribution": env("MAP_ATTRIBUTION").unwrap_or_default(),
             // Drives the copy in the pin picker: without this, searching is
             // hidden and typed coordinates are offered instead.
             "search": geocoding_key().is_some(),

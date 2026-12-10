@@ -121,10 +121,15 @@ export function createMap(
     center: [options.center.longitude, options.center.latitude],
     zoom: options.zoom,
     interactive: options.interactive !== false,
-    // The tile licence requires crediting OpenStreetMap and the tile producer.
-    // `compact` keeps it to a corner button on a phone, where a full line of
-    // credit would cover the map, but it is always present either way.
-    attributionControl: { compact: true, customAttribution: maps.attribution },
+    // The style declares the credit its sources require and the renderer
+    // displays it, so nothing is added here unless the server was given an
+    // explicit override for a style that declares none. Passing one anyway is
+    // how the credit gets printed twice. `compact` keeps it to a corner button
+    // on a phone, where a full line would cover the map.
+    attributionControl: {
+      compact: true,
+      ...(maps.attribution ? { customAttribution: maps.attribution } : {}),
+    },
     // Rotating a map of a city adds nothing here and makes a dragged pin harder
     // to place accurately.
     pitchWithRotate: false,

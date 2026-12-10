@@ -1248,12 +1248,32 @@ test("administrator review is audited and verification stays independent", async
       })
     ).status(),
   ).toBe(201);
-  const agentQueue = await (
-    await administrator.client.get(`${baseURL}/console/queue/agents`)
-  ).json();
-  const queuedAgent = agentQueue.data.find(
-    (item: any) => item.id === owner.user.id,
-  );
+  // The queue is oldest-first and paged, which is right for working a backlog
+  // but means a brand new application is on the last page once a few have
+  // built up. Page through rather than assume it is on the first, so this does
+  // not start failing purely because the database has been used before.
+  const queuedAgent = await (async () => {
+    let cursor: string | null = null;
+    for (let page = 0; page < 20; page += 1) {
+      const query: string = cursor
+        ? `?limit=50&cursor=${encodeURIComponent(cursor)}`
+        : "?limit=50";
+      const response = await administrator.client.get(
+        `${baseURL}/console/queue/agents${query}`,
+      );
+      expect(response.status(), await response.text()).toBe(200);
+      const body = await response.json();
+      const found = body.data.find((item: any) => item.id === owner.user.id);
+      if (found) return found;
+      cursor = body.next_cursor ?? null;
+      if (!cursor) break;
+    }
+    return undefined;
+  })();
+  expect(
+    queuedAgent,
+    "the agent that just applied must appear in the verification queue",
+  ).toBeDefined();
   expect(queuedAgent.license_number).toBe("RPP-2048");
   expect(queuedAgent.service_areas).toContain("Lekki");
   const property = await create(
@@ -2280,7 +2300,10 @@ test("maps report their configuration honestly, and geocoding is not an open pro
   const body = await config.json();
   expect(body.configured).toBe(true);
   expect(body.style_url).toContain("https://");
-  expect(body.attribution).toContain("OpenStreetMap");
+  // Empty unless an operator overrides it: the style declares the credit its
+  // own sources require. That the credit really appears is asserted against
+  // the rendered map, which is the thing the licence is actually about.
+  expect(body.attribution).toBe("");
   // No geocoding key in this harness, so the front end is told to hide address
   // search rather than offer a control that cannot work.
   expect(body.search).toBe(false);
