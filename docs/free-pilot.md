@@ -2,14 +2,16 @@
 
 NOMA can be tested online without buying a domain. The included Render Blueprint builds one container in which the Rust API serves the compiled React app. Render supplies an HTTPS `onrender.com` address, so the browser and API share one origin and secure session cookies work without a second web service.
 
-This setup is suitable for demos and a small private pilot. Render's free web services sleep after inactivity and may take about a minute to wake. Use paid, backed-up infrastructure before a public launch. Do not use Render's expiring free PostgreSQL database for persistent marketplace data.
+This setup is suitable for demos and a small private pilot. Render's free web services sleep after inactivity and may take about a minute to wake. Use paid, backed-up infrastructure before a public launch.
 
-## 1. Create the database
+## 1. Know the database's limits
 
-1. Create a free account at [Neon](https://console.neon.tech/).
-2. Create a project named `noma` and choose a nearby region when one is available.
-3. Open **Connect**, turn **Connection pooling** off, and copy the PostgreSQL URL. The host name must not contain `-pooler`. NOMA keeps its own small pool, and its migrations take a session lock that [Neon's pooled connections do not support](https://neon.com/docs/connect/connection-pooling).
-4. Keep that URL private. It is the value for `DATABASE_URL` in Render.
+The Blueprint also creates a free PostgreSQL database, `noma-db`, and gives its address to the service. There is nothing to copy. It accepts connections only from inside the same Render workspace.
+
+A free Render database [expires 30 days after it is created](https://render.com/docs/free), has no backups, and is limited to one per workspace. After it expires, there are 14 days to upgrade it before the data is deleted. Before real listings depend on it, do one of these:
+
+- Upgrade `noma-db` to a paid plan in Render and change its `plan` in `render.yaml` to match.
+- Move to [Neon](https://console.neon.tech/). In **Connect**, turn **Connection pooling** off and copy the PostgreSQL URL. The host name must not contain `-pooler`. NOMA keeps its own small pool, and its migrations take a session lock that [Neon's pooled connections do not support](https://neon.com/docs/connect/connection-pooling). In `render.yaml`, set `DATABASE_URL` to `sync: false`, then enter the URL in Render.
 
 The API applies the versioned database migrations when it starts.
 
@@ -18,9 +20,8 @@ The API applies the versioned database migrations when it starts.
 1. Sign in at [Render](https://dashboard.render.com/) with GitHub.
 2. Authorize access to the `Dapperdavidd/Noma` repository.
 3. Select **New** → **Blueprint** and choose the repository.
-4. Render will detect `render.yaml` and propose the `noma-marketplace` free web service.
+4. Render will detect `render.yaml` and propose the `noma-marketplace` free web service and the `noma-db` database.
 5. Enter the required private values when prompted:
-   - `DATABASE_URL`: the direct Neon PostgreSQL URL.
    - `GOOGLE_CLIENT_ID`: the existing Google web client ID.
    - `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`, and `CLOUDINARY_UPLOAD_PRESET`: the existing Cloudinary values.
    - `RESEND_API_KEY` and `EMAIL_FROM`: the existing Resend test values. These may be left empty if email verification and password recovery are not being tested yet.
