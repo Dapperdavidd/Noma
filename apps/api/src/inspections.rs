@@ -108,7 +108,9 @@ pub async fn mine(req: HttpRequest, pool: web::Data<PgPool>) -> Result<HttpRespo
             'sharing_location',EXISTS(
                 SELECT 1 FROM inspection_location_shares s
                 WHERE s.inspection_id=i.id AND s.stopped_at IS NULL AND s.expires_at>now()),
-            'property',jsonb_build_object('id',p.id,'title',p.title,'slug',p.slug),
+            'property',jsonb_build_object('id',p.id,'title',p.title,'slug',p.slug,
+                'address',CASE WHEN i.agent_id=$1 OR i.status IN ('confirmed','completed')
+                    THEN p.address END),
             'other_party',CASE WHEN i.agent_id=$1
                 THEN jsonb_build_object('id',seeker.id,'name',seeker.first_name || ' ' || seeker.last_name)
                 ELSE jsonb_build_object('id',agent.id,'name',agent.first_name || ' ' || agent.last_name) END,

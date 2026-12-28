@@ -6,7 +6,7 @@ services:
     dockerfilePath: ./Dockerfile
     dockerContext: .
     healthCheckPath: /ready
-    autoDeployTrigger: commit
+    autoDeployTrigger: checksPass
     envVars:
       - key: DATABASE_URL
         sync: false
@@ -18,6 +18,10 @@ services:
         value: "true"
       - key: RUST_LOG
         value: info
+      # Render's edge sets this header on every request. Without it, all visitors
+      # share the proxy's address and one sign-in allowance between them.
+      - key: CLIENT_IP_HEADER
+        value: cf-connecting-ip
       - key: RATE_LIMIT_AUTH_MAX
         value: "30"
       - key: GOOGLE_CLIENT_ID
@@ -35,4 +39,8 @@ services:
       - key: EMAIL_FROM
         sync: false
       - key: PAYSTACK_SECRET_KEY
+        sync: false
+      - key: GEOAPIFY_API_KEY
+        sync: false
+      - key: CONSOLE_OWNER_EMAIL
         sync: false

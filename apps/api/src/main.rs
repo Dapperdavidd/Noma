@@ -26,8 +26,11 @@ use actix_files::{Files, NamedFile};
 use actix_web::{
     App, HttpServer,
     dev::{Service, ServiceRequest, ServiceResponse, fn_service},
-    http::header::{HeaderName, HeaderValue},
-    middleware::{DefaultHeaders, Logger},
+    http::{
+        StatusCode,
+        header::{CACHE_CONTROL, HeaderName, HeaderValue},
+    },
+    middleware::{Compress, DefaultHeaders, Logger},
     web,
 };
 use sqlx::postgres::PgPoolOptions;
@@ -102,6 +105,7 @@ async fn main() -> std::io::Result<()> {
     tracing::info!(%bind,"NOMA API starting");
     // HTTPS-only headers follow the same switch as the secure session cookie.
     let transport_security = std::env::var("COOKIE_SECURE").as_deref() != Ok("false");
+    let client_address = web::Data::new(security::ClientAddress::from_env());
     let limiter = web::Data::new(security::RateLimiter::from_env());
     let email = web::Data::new(email::EmailClient::from_env());
     let billing = web::Data::new(billing::BillingClient::from_env());
@@ -110,12 +114,14 @@ async fn main() -> std::io::Result<()> {
         let cors_origins = origins.clone();
         let allowed_origins = origins.clone();
         let limits = limiter.clone();
+        let addresses = client_address.clone();
         let static_files = static_dir.clone();
         App::new()
             .app_data(web::Data::new(pool.clone()))
             .app_data(email.clone())
             .app_data(billing.clone())
             .app_data(google.clone())
+            .app_data(client_address.clone())
             .app_data(
                 web::JsonConfig::default()
                     .limit(64 * 1024)
@@ -127,6 +133,7 @@ async fn main() -> std::io::Result<()> {
                 web::PathConfig::default()
                     .error_handler(|_, _| crate::error::bad("Invalid property identifier").into()),
             )
+            .wrap(Compress::default())
             .wrap(Logger::default())
             .wrap_fn(|req, srv| {
                 let request_id = uuid::Uuid::new_v4().to_string();
@@ -184,10 +191,11 @@ async fn main() -> std::io::Result<()> {
                         .get("origin")
                         .and_then(|v| v.to_str().ok())
                         .is_some_and(|origin| allowed_origins.iter().any(|item| item == origin));
+                let peer = req.peer_addr().map(|peer| peer.ip());
                 let throttled = !safe
-                    && req.peer_addr().is_some_and(|peer| {
+                    && addresses.resolve(req.headers(), peer).is_some_and(|ip| {
                         !limits.allow(
-                            peer.ip(),
+                            ip,
                             req.path().starts_with("/api/v1/auth/")
                                 || req.path().starts_with("/api/v1/console/second-factor"),
                         )
@@ -239,6 +247,31 @@ async fn main() -> std::io::Result<()> {
             .configure(move |cfg| {
                 if let Some(directory) = static_files.clone() {
                     let index = std::path::PathBuf::from(&directory).join("index.html");
+                    // Built file names contain a hash of their contents, so a
+                    // browser may keep them for good. Without this every visit
+                    // downloads the whole application again. A file that is not
+                    // there is a 404, not the page shell, and is never cached.
+                    cfg.service(
+                        web::scope("/assets")
+                            .wrap_fn(|req, srv| {
+                                let future = srv.call(req);
+                                async move {
+                                    let mut response = future.await?;
+                                    if response.status().is_success()
+                                        || response.status() == StatusCode::NOT_MODIFIED
+                                    {
+                                        response.headers_mut().insert(
+                                            CACHE_CONTROL,
+                                            HeaderValue::from_static(
+                                                "public, max-age=31536000, immutable",
+                                            ),
+                                        );
+                                    }
+                                    Ok(response)
+                                }
+                            })
+                            .service(Files::new("", index.with_file_name("assets"))),
+                    );
                     cfg.service(
                         Files::new("/", directory)
                             .index_file("index.html")
@@ -263,6 +296,7 @@ async fn main() -> std::io::Result<()> {
                                             return Ok(ServiceResponse::new(request, response));
                                         }
                                     };
+                                    let mut status = StatusCode::OK;
                                     let body = if !html {
                                         shell
                                     } else if seo::private_area(&path) {
@@ -272,17 +306,20 @@ async fn main() -> std::io::Result<()> {
                                     {
                                         match seo::listing_preview(&pool, slug).await {
                                             Some(preview) => seo::apply_preview(&shell, &preview),
-                                            None => shell,
+                                            // Still the page, so a lister can open
+                                            // their own draft, but a search engine
+                                            // is told the listing is gone.
+                                            None => {
+                                                status = StatusCode::NOT_FOUND;
+                                                shell
+                                            }
                                         }
                                     } else {
                                         shell
                                     };
-                                    let response = actix_web::HttpResponse::Ok()
+                                    let response = actix_web::HttpResponse::build(status)
                                         .content_type("text/html; charset=utf-8")
-                                        .insert_header((
-                                            actix_web::http::header::CACHE_CONTROL,
-                                            "no-cache",
-                                        ))
+                                        .insert_header((CACHE_CONTROL, "no-cache"))
                                         .body(body);
                                     Ok(ServiceResponse::new(request, response))
                                 }

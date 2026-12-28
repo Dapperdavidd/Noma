@@ -2,6 +2,7 @@ use crate::{
     email::EmailClient,
     error::{ApiError, bad, unauthorized},
     google_auth::{GoogleClaims, GoogleVerifier},
+    security::ClientAddress,
 };
 use actix_web::{
     HttpRequest, HttpResponse,
@@ -58,7 +59,12 @@ pub fn session_token_hash(req: &HttpRequest) -> Option<String> {
 /// IPv6 address. Enough to recognise a familiar network without retaining the
 /// full address of everyone who signs in.
 pub fn ip_prefix(req: &HttpRequest) -> Option<String> {
-    match req.peer_addr()?.ip() {
+    let peer = req.peer_addr().map(|peer| peer.ip());
+    let address = match req.app_data::<web::Data<ClientAddress>>() {
+        Some(client) => client.resolve(req.headers(), peer)?,
+        None => peer?,
+    };
+    match address {
         std::net::IpAddr::V4(address) => {
             let [a, b, c, _] = address.octets();
             Some(format!("{a}.{b}.{c}.0/24"))
@@ -506,6 +512,18 @@ pub async fn close_account(
         .bind(user.id)
         .execute(&mut *tx)
         .await?;
+    sqlx::query("DELETE FROM saved_searches WHERE user_id=$1")
+        .bind(user.id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "UPDATE inspection_location_shares
+         SET stopped_at=now(),latitude=NULL,longitude=NULL,accuracy_m=NULL
+         WHERE user_id=$1 AND stopped_at IS NULL",
+    )
+    .bind(user.id)
+    .execute(&mut *tx)
+    .await?;
     sqlx::query(
         "UPDATE properties SET status='suspended',is_verified=false,updated_at=now()
          WHERE agent_id=$1 AND status='active'",
@@ -580,6 +598,49 @@ fn names(claims: &GoogleClaims) -> (String, String) {
     (first, last)
 }
 
+/// Find the account for an email address its owner has just proved they hold,
+/// and mark it verified.
+///
+/// Anyone can register with somebody else's address and a password of their
+/// own. Until that address is verified, the password and any open session
+/// belong to whoever typed them, not to the person who can read the inbox. So
+/// when the real owner arrives, both are removed; otherwise the earlier
+/// password would keep working on an account they now believe is theirs.
+async fn claim_by_verified_email(
+    tx: &mut Transaction<'_, Postgres>,
+    email: &str,
+) -> Result<Option<User>, ApiError> {
+    let existing: Option<(Uuid, bool)> =
+        sqlx::query_as("SELECT id,is_verified FROM users WHERE email=$1 AND is_active FOR UPDATE")
+            .bind(email)
+            .fetch_optional(&mut **tx)
+            .await?;
+    let Some((id, verified)) = existing else {
+        return Ok(None);
+    };
+    if !verified {
+        sqlx::query("DELETE FROM sessions WHERE user_id=$1")
+            .bind(id)
+            .execute(&mut **tx)
+            .await?;
+        sqlx::query("DELETE FROM auth_tokens WHERE user_id=$1")
+            .bind(id)
+            .execute(&mut **tx)
+            .await?;
+        sqlx::query("UPDATE users SET password_hash=NULL WHERE id=$1")
+            .bind(id)
+            .execute(&mut **tx)
+            .await?;
+    }
+    let user = sqlx::query_as::<_, User>(
+        "UPDATE users SET is_verified=true,updated_at=now() WHERE id=$1 RETURNING id,email,first_name,last_name,phone,whatsapp,telegram,instagram,role,is_verified,(password_hash IS NOT NULL) AS has_password",
+    )
+    .bind(id)
+    .fetch_one(&mut **tx)
+    .await?;
+    Ok(Some(user))
+}
+
 pub async fn google_sign_in(
     req: HttpRequest,
     pool: web::Data<PgPool>,
@@ -601,13 +662,7 @@ pub async fn google_sign_in(
     .await?;
     let user = if let Some(user) = existing_identity {
         user
-    } else if let Some(user) = sqlx::query_as::<_, User>(
-        "UPDATE users SET is_verified=true,updated_at=now() WHERE email=$1 AND is_active RETURNING id,email,first_name,last_name,phone,whatsapp,telegram,instagram,role,is_verified,(password_hash IS NOT NULL) AS has_password",
-    )
-    .bind(&email)
-    .fetch_optional(&mut *tx)
-    .await?
-    {
+    } else if let Some(user) = claim_by_verified_email(&mut tx, &email).await? {
         let linked = sqlx::query_scalar::<_, String>(
             "SELECT subject FROM user_identities WHERE user_id=$1 AND provider='google'",
         )
@@ -642,12 +697,14 @@ pub async fn google_sign_in(
         .bind(role)
         .fetch_one(&mut *tx)
         .await?;
-        sqlx::query("INSERT INTO user_identities(id,user_id,provider,subject) VALUES($1,$2,'google',$3)")
-            .bind(Uuid::new_v4())
-            .bind(id)
-            .bind(&claims.sub)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "INSERT INTO user_identities(id,user_id,provider,subject) VALUES($1,$2,'google',$3)",
+        )
+        .bind(Uuid::new_v4())
+        .bind(id)
+        .bind(&claims.sub)
+        .execute(&mut *tx)
+        .await?;
         if role == "agent" {
             sqlx::query("INSERT INTO agent_profiles(id,user_id) VALUES($1,$2)")
                 .bind(Uuid::new_v4())
@@ -819,4 +876,61 @@ pub fn routes(cfg: &mut web::ServiceConfig) {
         .route("/account/password", web::put().to(change_password))
         .route("/account/export", web::get().to(export_account))
         .route("/account", web::delete().to(close_account));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Needs PostgreSQL, so it is run by the integration job with
+    /// `cargo test -- --ignored` and `TEST_DATABASE_URL` set.
+    #[actix_web::test]
+    #[ignore = "needs TEST_DATABASE_URL"]
+    async fn proving_an_email_address_evicts_whoever_registered_it_first() {
+        let url = std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL");
+        assert!(url.contains("/noma_test"), "use the isolated test database");
+        let pool = PgPool::connect(&url).await.unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        let mut tx = pool.begin().await.unwrap();
+        for verified in [false, true] {
+            let id = Uuid::new_v4();
+            let email = format!("{id}@example.test");
+            sqlx::query(
+                "INSERT INTO users(id,email,password_hash,first_name,last_name,role,is_verified)
+                 VALUES($1,$2,'chosen-by-whoever-registered','A','B','user',$3)",
+            )
+            .bind(id)
+            .bind(&email)
+            .bind(verified)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO sessions(token_hash,user_id,expires_at)
+                 VALUES($1,$2,now()+interval '1 day')",
+            )
+            .bind(hash_token(&random_token()))
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+
+            let claimed = claim_by_verified_email(&mut tx, &email)
+                .await
+                .unwrap()
+                .expect("the account is found");
+            let sessions: i64 =
+                sqlx::query_scalar("SELECT count(*) FROM sessions WHERE user_id=$1")
+                    .bind(id)
+                    .fetch_one(&mut *tx)
+                    .await
+                    .unwrap();
+            assert!(claimed.is_verified);
+            // An account that was already verified keeps its password and its
+            // sessions: the same person is simply adding Google.
+            assert_eq!(claimed.has_password, verified);
+            assert_eq!(sessions, i64::from(verified));
+        }
+        tx.rollback().await.unwrap();
+    }
 }

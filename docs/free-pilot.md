@@ -8,7 +8,7 @@ This setup is suitable for demos and a small private pilot. Render's free web se
 
 1. Create a free account at [Neon](https://console.neon.tech/).
 2. Create a project named `noma` and choose a nearby region when one is available.
-3. Open **Connect**, select the pooled connection, require SSL, and copy the PostgreSQL URL.
+3. Open **Connect**, turn **Connection pooling** off, and copy the PostgreSQL URL. The host name must not contain `-pooler`. NOMA keeps its own small pool, and its migrations take a session lock that [Neon's pooled connections do not support](https://neon.com/docs/connect/connection-pooling).
 4. Keep that URL private. It is the value for `DATABASE_URL` in Render.
 
 The API applies the versioned database migrations when it starts.
@@ -20,13 +20,17 @@ The API applies the versioned database migrations when it starts.
 3. Select **New** → **Blueprint** and choose the repository.
 4. Render will detect `render.yaml` and propose the `noma-marketplace` free web service.
 5. Enter the required private values when prompted:
-   - `DATABASE_URL`: the Neon pooled PostgreSQL URL.
+   - `DATABASE_URL`: the direct Neon PostgreSQL URL.
    - `GOOGLE_CLIENT_ID`: the existing Google web client ID.
    - `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`, and `CLOUDINARY_UPLOAD_PRESET`: the existing Cloudinary values.
    - `RESEND_API_KEY` and `EMAIL_FROM`: the existing Resend test values. These may be left empty if email verification and password recovery are not being tested yet.
    - `PAYSTACK_SECRET_KEY`: optional for the pilot. Use only a Paystack **test** secret key.
+   - `GEOAPIFY_API_KEY`: optional address search in the listing form.
+   - `CONSOLE_OWNER_EMAIL`: leave empty for now. See [creating the first console owner](launch-runbook.md#creating-the-first-console-owner).
 6. For the first deployment, set temporary values for `WEB_ORIGINS` and `PUBLIC_APP_URL` such as `https://noma-marketplace.onrender.com`.
 7. Apply the Blueprint and wait for the health check to pass.
+
+Later pushes to `main` deploy by themselves, but only after the GitHub checks pass.
 
 If Render adds characters to the service name, its actual address will differ. Copy the exact HTTPS address shown by Render, then set both of these environment variables to it with no trailing slash:
 

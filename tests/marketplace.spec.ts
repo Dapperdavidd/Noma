@@ -1746,6 +1746,9 @@ test("a published home never exposes its exact location", async () => {
   // grid so it cannot identify a particular building.
   expect(published.exact_latitude ?? null).toBeNull();
   expect(published.exact_longitude ?? null).toBeNull();
+  // The street address would undo the approximate pin, so it is absent too.
+  expect(published.address ?? null).toBeNull();
+  expect(JSON.stringify(published)).not.toContain("12 Test Street");
   expect(Number(published.latitude)).toBeCloseTo(6.44, 6);
   expect(Number(published.longitude)).toBeCloseTo(3.47, 6);
   expect(Math.abs(Number(published.latitude) - 6.4412345)).toBeLessThan(0.0026);
@@ -1755,6 +1758,7 @@ test("a published home never exposes its exact location", async () => {
     await agent.client.get(`${baseURL}/properties/${property.slug}`)
   ).json();
   expect(Number(mine.exact_latitude)).toBeCloseTo(6.441234, 5);
+  expect(mine.address).toBe("12 Test Street");
 
   // A home cannot opt into publishing an exact pin at all.
   const exact = await agent.client.post(`${baseURL}/properties`, {
@@ -1774,8 +1778,72 @@ test("a published home never exposes its exact location", async () => {
     }),
   });
   expect(land.status(), await land.text()).toBe(200);
+  const plot = await land.json();
+  await agent.client.patch(`${baseURL}/properties/${plot.id}/status`, {
+    data: { status: "active" },
+  });
+  const publicPlot = await (
+    await anonymous.get(`${baseURL}/properties/${plot.slug}`)
+  ).json();
+  expect(publicPlot.address).toBe("12 Test Street");
 
   await anonymous.dispose();
+  await agent.client.dispose();
+});
+
+test("a search can name the place and the kind of property together", async () => {
+  const agent = await account();
+  const anonymous = await request.newContext({ baseURL });
+  // Neither the title nor the description says "duplex" or "Lekki".
+  const property = await create(
+    agent.client,
+    `Sunlit corner ${crypto.randomUUID()}`,
+    { property_type: "duplex" },
+  );
+  await agent.client.patch(`${baseURL}/properties/${property.id}/status`, {
+    data: { status: "active" },
+  });
+  const search = async (words: string) =>
+    (
+      await (
+        await anonymous.get(
+          `${baseURL}/properties?limit=50&q=${encodeURIComponent(words)}`,
+        )
+      ).json()
+    ).data.map((item: { id: string }) => item.id);
+  expect(await search("duplex in Lekki")).toContain(property.id);
+  expect(await search("sunlit Lagos")).toContain(property.id);
+  expect(await search("duplex in Abuja")).not.toContain(property.id);
+  await anonymous.dispose();
+  await agent.client.dispose();
+});
+
+test("editing a listing keeps its area and shows its whole cost", async ({
+  page,
+}) => {
+  const agent = await account();
+  const property = await create(agent.client, `Edit ${crypto.randomUUID()}`);
+  // Signed in through the API's address; the page is served from localhost.
+  const { cookies } = await agent.client.storageState();
+  await page
+    .context()
+    .addCookies(cookies.map((cookie) => ({ ...cookie, domain: "localhost" })));
+  // The slow case: the list of areas arrives after the listing itself.
+  await page.route("**/api/v1/locations", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    await route.continue();
+  });
+  await page.goto(`/dashboard/edit/${property.slug}`);
+  await expect(page.locator(".move-in-preview")).toContainText("91,250,000");
+  await expect(page.locator('select[name="area_id"]')).toHaveValue(
+    "30000000-0000-4000-8000-000000000001",
+  );
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page).toHaveURL(/\/dashboard$/);
+  const saved = await (
+    await agent.client.get(`${baseURL}/properties/${property.slug}`)
+  ).json();
+  expect(saved.area_id).toBe("30000000-0000-4000-8000-000000000001");
   await agent.client.dispose();
 });
 
@@ -2186,6 +2254,13 @@ test("an inspection meeting point and location sharing stay between its two atte
   ).json();
   expect(seen.meeting_point).toContain("Admiralty Way");
   expect(seen.timeline.length).toBeGreaterThanOrEqual(1);
+  // Asking to visit is not enough to be given the address of a home.
+  expect(seen.property.address ?? null).toBeNull();
+  const visits = async () =>
+    (
+      await (await seeker.client.get(`${baseURL}/dashboard/inspections`)).json()
+    ).find((visit: { id: string }) => visit.id === inspection);
+  expect((await visits()).property.address ?? null).toBeNull();
   // The meeting point is never part of the public listing.
   const anonymous = await request.newContext({ baseURL });
   const publicListing = await (
@@ -2211,6 +2286,7 @@ test("an inspection meeting point and location sharing stay between its two atte
       })
     ).status(),
   ).toBe(204);
+  expect((await visits()).property.address).toBe("12 Test Street");
   const started = await seeker.client.post(
     `${baseURL}/inspections/${inspection}/location`,
     { data: { minutes: 600 } },
@@ -2250,6 +2326,24 @@ test("an inspection meeting point and location sharing stay between its two atte
        WHERE inspection_id='${inspection}' AND latitude IS NOT NULL`,
     ),
   ).toBe("0");
+
+  // So does taking the listing down while somebody is still sharing.
+  await seeker.client.post(`${baseURL}/inspections/${inspection}/location`, {
+    data: { minutes: 60 },
+  });
+  await seeker.client.put(`${baseURL}/inspections/${inspection}/location`, {
+    data: { latitude: 6.4416, longitude: 3.4716 },
+  });
+  const live = `SELECT count(*) FROM inspection_location_shares
+     WHERE inspection_id='${inspection}'
+       AND (stopped_at IS NULL OR latitude IS NOT NULL)`;
+  expect(databaseCommand(live)).toBe("1");
+  const closed = await agent.client.post(
+    `${baseURL}/properties/${property.id}/closure`,
+    { data: { status: "sold", reason: "Sold to somebody else" } },
+  );
+  expect(closed.status(), await closed.text()).toBe(204);
+  expect(databaseCommand(live)).toBe("0");
 
   await anonymous.dispose();
   await agent.client.dispose();

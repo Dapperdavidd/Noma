@@ -68,6 +68,19 @@ if (/postgres:\/\/noma:noma@/.test(database))
     "DATABASE_URL still uses the documented development credentials.",
   );
 
+if (/-pooler\./.test(database))
+  errors.push(
+    "DATABASE_URL is Neon's pooled address. Migrations take a session lock that pooling can leave held, which would hang the next deployment. Use the direct address (the same one without -pooler).",
+  );
+if (!values.get("CLIENT_IP_HEADER"))
+  warnings.push(
+    "CLIENT_IP_HEADER is not set. Behind a hosting proxy, every visitor would then share one sign-in and write allowance.",
+  );
+if (/^x-forwarded-for$/i.test(values.get("CLIENT_IP_HEADER") || ""))
+  errors.push(
+    "CLIENT_IP_HEADER cannot be X-Forwarded-For, because visitors can write to it.",
+  );
+
 const appUrl = values.get("PUBLIC_APP_URL")
   ? httpsUrl(values.get("PUBLIC_APP_URL"), "PUBLIC_APP_URL")
   : null;

@@ -240,10 +240,11 @@ const PAGES: {
         </p>
         <h2>Who else sees it</h2>
         <p>
-          A lister you contact sees your name and the contact details you chose
-          to publish. Nobody else sees your email address. NOMA uses outside
-          services for images, email, sign-in and maps; the choice of those
-          providers and what each one receives is documented before launch.
+          A lister you contact sees your name, your email address and any phone
+          or WhatsApp number on your account, so they can reply. Other people
+          using NOMA do not see your email address. NOMA uses outside services
+          for images, email, sign-in and maps; the choice of those providers and
+          what each one receives is documented before launch.
         </p>
         <h2>Still to be completed</h2>
         <p>

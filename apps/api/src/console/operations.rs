@@ -63,9 +63,9 @@ pub async fn metrics(req: HttpRequest, pool: web::Data<PgPool>) -> Result<HttpRe
                 'payments_succeeded',(SELECT count(*) FROM billing_purchases WHERE status='succeeded'),
                 'payments_failed',(SELECT count(*) FROM billing_purchases WHERE status='failed'),
                 'payments_refunded',(SELECT count(*) FROM billing_purchases WHERE status='refunded'),
-                'gross_succeeded_kobo',(SELECT COALESCE(sum(amount_kobo),0) FROM billing_purchases WHERE status='succeeded'),
+                'gross_succeeded_kobo',(SELECT COALESCE(sum(amount_kobo),0) FROM billing_purchases WHERE status IN ('succeeded','refunded')),
                 'refunded_kobo',(SELECT COALESCE(sum(amount_kobo),0) FROM billing_purchases WHERE status='refunded'),
-                'net_recorded_kobo',(SELECT COALESCE(sum(amount_kobo) FILTER (WHERE status='succeeded'),0)-COALESCE(sum(amount_kobo) FILTER (WHERE status='refunded'),0) FROM billing_purchases)
+                'net_recorded_kobo',(SELECT COALESCE(sum(amount_kobo),0) FROM billing_purchases WHERE status='succeeded')
             )",
         )
         .fetch_one(pool.get_ref())

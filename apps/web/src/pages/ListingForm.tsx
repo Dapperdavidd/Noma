@@ -100,6 +100,7 @@ export function ListingForm() {
               : { latitude, longitude },
           );
           setFees({
+            price: v.price.toString(),
             service_charge: v.service_charge?.toString() || "",
             caution_deposit: v.caution_deposit?.toString() || "",
             agency_fee: v.agency_fee?.toString() || "",
@@ -254,7 +255,10 @@ export function ListingForm() {
     .split("\n")
     .map((url) => url.trim())
     .filter(Boolean);
-  if (slug && !p) return <Notice>{error || "Loading property…"}</Notice>;
+  // The area list has to exist before the form mounts, or the saved area is
+  // not among the options, falls back to blank, and is lost on the next save.
+  if (slug && (!p || !locations.length))
+    return <Notice>{error || "Loading property…"}</Notice>;
   return (
     <>
       <Link to="/dashboard" className="text-link">

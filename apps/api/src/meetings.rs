@@ -180,7 +180,9 @@ pub async fn detail(
             'meeting_point',i.meeting_point,'meeting_note',i.meeting_note,
             'meeting_latitude',i.meeting_latitude,'meeting_longitude',i.meeting_longitude,
             'property',jsonb_build_object(
-                'id',p.id,'title',p.title,'slug',p.slug,'address',p.address,
+                'id',p.id,'title',p.title,'slug',p.slug,
+                'address',CASE WHEN i.agent_id=$2 OR p.location_precision='exact'
+                    OR i.status IN ('confirmed','completed') THEN p.address END,
                 'latitude',p.public_latitude,'longitude',p.public_longitude,
                 'location_precision',p.location_precision),
             'other_party',CASE WHEN i.agent_id=$2

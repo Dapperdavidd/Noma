@@ -152,12 +152,13 @@ pub(crate) fn naira(kobo_free_amount: i64) -> String {
 
 pub async fn listing_preview(pool: &PgPool, slug: &str) -> Option<Preview> {
     // (title, description, move-in total, rental period, listing type,
-    //  property type, city, area, cover image, verified)
+    //  property type, city, state, area, cover image, verified)
     type Row = (
         String,
         String,
         i64,
         Option<String>,
+        String,
         String,
         String,
         String,
@@ -167,12 +168,13 @@ pub async fn listing_preview(pool: &PgPool, slug: &str) -> Option<Preview> {
     );
     let row: Option<Row> = sqlx::query_as(
         "SELECT p.title,p.description,p.move_in_total,p.rental_period,p.listing_type,
-                    p.property_type,c.name,a.name,
+                    p.property_type,c.name,s.name,a.name,
                     (SELECT url FROM property_images i WHERE i.property_id=p.id
                      ORDER BY i.is_cover DESC,i.position LIMIT 1),
                     p.is_verified
              FROM properties p
              JOIN cities c ON c.id=p.city_id
+             JOIN states s ON s.id=p.state_id
              LEFT JOIN areas a ON a.id=p.area_id
              WHERE p.slug=$1 AND p.status='active'",
     )
@@ -189,6 +191,7 @@ pub async fn listing_preview(pool: &PgPool, slug: &str) -> Option<Preview> {
         listing_type,
         property_type,
         city,
+        state,
         area,
         image,
         verified,
@@ -224,8 +227,8 @@ pub async fn listing_preview(pool: &PgPool, slug: &str) -> Option<Preview> {
         "image": image,
         "address": {
             "@type": "PostalAddress",
-            "addressLocality": city,
-            "addressRegion": area,
+            "addressLocality": where_it_is,
+            "addressRegion": state,
             "addressCountry": "NG",
         },
     })
@@ -275,8 +278,9 @@ pub fn apply_preview(html: &str, preview: &Preview) -> String {
     }
     tags.push_str(&format!(
         "<script type=\"application/ld+json\">{}</script>",
-        // A closing tag inside JSON would end the script element early.
-        preview.structured_data.replace("</", "<\\/")
+        // "</script>" would end the element early, and "<!--<script" would
+        // stop it ending at all. Neither can be written without a "<".
+        preview.structured_data.replace('<', "\\u003c")
     ));
 
     // Replace the generic title and description rather than adding a second
@@ -304,12 +308,13 @@ pub fn apply_preview(html: &str, preview: &Preview) -> String {
 /// Keep the console and the signed-in areas out of search results even when the
 /// page itself is the same single-page shell.
 pub fn private_area(path: &str) -> bool {
-    const PRIVATE: [&str; 9] = [
+    const PRIVATE: [&str; 10] = [
         "/console",
         "/admin",
         "/account",
         "/dashboard",
         "/saved",
+        "/saved-searches",
         "/notifications",
         "/billing",
         "/login",
@@ -393,7 +398,7 @@ mod tests {
         assert!(html.contains("&amp; garden"));
         // A closing script tag inside the JSON block must not end it early.
         assert!(!html.contains("{\"a\":\"</script>\"}"));
-        assert!(html.contains("<\\/script>"));
+        assert!(html.contains("\\u003c/script>"));
     }
 
     #[test]
