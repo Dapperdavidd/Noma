@@ -37,7 +37,9 @@ async function uploadMedia(
     );
     const result = await response.json();
     if (!response.ok || !result.secure_url)
-      throw new Error("This photo could not be uploaded. Please try again.");
+      throw new Error(
+        `This ${resourceType === "video" ? "video" : "photo"} could not be uploaded. Please try again.`,
+      );
     return await api<ManagedUpload>(
       `/images/uploads/${signature.upload_id}/confirm`,
       { method: "POST" },

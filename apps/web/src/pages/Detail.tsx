@@ -130,7 +130,7 @@ export function Detail() {
                 </div>
                 <h1>{p.title}</h1>
                 <p className="muted">
-                  <MapPin size={15} /> {p.area}, {p.city}, {p.state}
+                  <MapPin size={15} /> {place(p)}
                 </p>
               </div>
               <button
@@ -218,10 +218,8 @@ export function Detail() {
                   </>
                 )}
                 <h2>Location</h2>
-                <p>{p.address}</p>
-                <p className="muted">
-                  {p.area}, {p.city}, {p.state}
-                </p>
+                {p.address && <p>{p.address}</p>}
+                <p className="muted">{place(p)}</p>
                 <PropertyLocation property={p} />
                 <p className="listing-relationship">
                   {p.lister_relationship === "authorized_agent"
@@ -256,7 +254,12 @@ export function Detail() {
                         {p.agent?.first_name} {p.agent?.last_name}
                       </strong>
                     )}
-                    <p>{p.agent?.agency_name || "Property agent"}</p>
+                    <p>
+                      {p.agent?.agency_name ||
+                        (p.lister_relationship === "authorized_agent"
+                          ? "Property agent"
+                          : "Property owner")}
+                    </p>
                     {p.agent?.verification_status === "verified" && (
                       <small>Verified agent</small>
                     )}
@@ -374,7 +377,10 @@ export function Detail() {
                     </button>
                   </form>
                 ) : (
-                  <Link className="button olive full" to="/login">
+                  <Link
+                    className="button olive full"
+                    to={`/login?next=${encodeURIComponent(`/properties/${p.slug}`)}`}
+                  >
                     Sign in to contact agent <ArrowRight size={16} />
                   </Link>
                 )}
@@ -439,6 +445,11 @@ export function Detail() {
       <Footer />
     </>
   );
+}
+
+/// The area is optional, and some cities share their state's name.
+function place(p: Property) {
+  return [...new Set([p.area, p.city, p.state].filter(Boolean))].join(", ");
 }
 
 /// The map for one listing, plus the plain statement of how precise the pin is.

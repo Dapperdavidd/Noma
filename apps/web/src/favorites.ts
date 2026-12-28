@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { api, type Property } from "./api";
 import { useAuth } from "./auth";
 
 export function useFavorites() {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const { pathname, search } = useLocation();
   const [ids, setIds] = useState<string[]>([]);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -17,7 +18,7 @@ export function useFavorites() {
   }, [user]);
   async function toggle(p: Property) {
     if (!user) {
-      navigate("/login");
+      navigate(`/login?next=${encodeURIComponent(pathname + search)}`);
       return;
     }
     if (p.id.startsWith("preview")) {

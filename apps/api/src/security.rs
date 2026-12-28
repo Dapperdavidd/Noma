@@ -1,11 +1,72 @@
+use actix_web::http::header::{HeaderMap, HeaderName};
 use std::{
     collections::HashMap,
-    net::IpAddr,
+    net::{IpAddr, Ipv6Addr},
     sync::Mutex,
     time::{Duration, Instant},
 };
 
-/// Per-process guardrail. Trust only the socket peer, never arbitrary forwarding headers.
+/// The address a request came from.
+///
+/// Behind a hosting proxy every request arrives from the proxy's own address,
+/// so limiting by socket peer would put every visitor in one shared bucket and
+/// a handful of sign-ins would lock everybody out. `CLIENT_IP_HEADER` names the
+/// one header the proxy in front of this deployment always overwrites. It is
+/// unset by default, because a header no proxy controls is written by the
+/// client and would let anyone choose their own address.
+///
+/// `X-Forwarded-For` is refused as a value: proxies usually append to it, so its
+/// first entry is whatever the client sent.
+#[derive(Clone, Debug, Default)]
+pub struct ClientAddress {
+    header: Option<HeaderName>,
+}
+
+impl ClientAddress {
+    fn new(configured: Option<&str>) -> Self {
+        let header = configured
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .and_then(|value| HeaderName::from_bytes(value.as_bytes()).ok())
+            .filter(|name| name.as_str() != "x-forwarded-for");
+        Self { header }
+    }
+
+    pub fn from_env() -> Self {
+        let configured = std::env::var("CLIENT_IP_HEADER").ok();
+        let resolved = Self::new(configured.as_deref());
+        if resolved.header.is_none() && configured.is_some_and(|value| !value.trim().is_empty()) {
+            tracing::warn!("CLIENT_IP_HEADER is not usable and is being ignored");
+        }
+        resolved
+    }
+
+    pub fn resolve(&self, headers: &HeaderMap, peer: Option<IpAddr>) -> Option<IpAddr> {
+        self.header
+            .as_ref()
+            .and_then(|name| headers.get(name))
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.trim().parse().ok())
+            .or(peer)
+    }
+}
+
+/// One subscriber is usually handed a whole IPv6 /64, so counting single IPv6
+/// addresses would let them start a fresh allowance at will.
+fn bucket_address(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V4(_) => ip,
+        IpAddr::V6(address) => match address.to_ipv4_mapped() {
+            Some(mapped) => IpAddr::V4(mapped),
+            None => {
+                let [a, b, c, d, ..] = address.segments();
+                IpAddr::V6(Ipv6Addr::new(a, b, c, d, 0, 0, 0, 0))
+            }
+        },
+    }
+}
+
+/// Per-process guardrail, keyed by the address [`ClientAddress`] resolves.
 /// A production reverse proxy should apply distributed limits before forwarding traffic.
 pub struct RateLimiter {
     buckets: Mutex<HashMap<(IpAddr, bool), (Instant, u32)>>,
@@ -42,6 +103,7 @@ impl RateLimiter {
     }
 
     pub fn allow(&self, ip: IpAddr, authentication: bool) -> bool {
+        let ip = bucket_address(ip);
         let now = Instant::now();
         let window = if authentication {
             Duration::from_secs(900)
@@ -126,7 +188,8 @@ pub fn security_headers(transport_security: bool) -> Vec<(&'static str, String)>
         // Listing photography is served by an image host, and the style sheet
         // for the web fonts is loaded from Google Fonts.
         format!("img-src 'self' data: blob: https: {tiles}"),
-        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com".to_owned(),
+        // Google's sign-in button brings its own style sheet.
+        format!("style-src 'self' 'unsafe-inline' https://fonts.googleapis.com {GOOGLE}"),
         "font-src 'self' https://fonts.gstatic.com".to_owned(),
         "media-src 'self' blob: https:".to_owned(),
         // Property walkthroughs embed YouTube; Google sign-in uses its own frame.
@@ -266,6 +329,56 @@ mod tests {
         assert!(!limiter.allow(ip, false));
         // The authentication bucket is counted separately.
         assert!(limiter.allow(ip, true));
+    }
+
+    #[test]
+    fn a_named_proxy_header_separates_visitors_who_share_one_socket_peer() {
+        let peer = Some("10.0.0.9".parse().unwrap());
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            HeaderName::from_static("cf-connecting-ip"),
+            "102.89.1.7".parse().unwrap(),
+        );
+        let trusted = ClientAddress::new(Some("CF-Connecting-IP"));
+        assert_eq!(
+            trusted.resolve(&headers, peer),
+            Some("102.89.1.7".parse().unwrap())
+        );
+        // Not configured: the header is the client's own claim, so it is ignored.
+        assert_eq!(ClientAddress::new(None).resolve(&headers, peer), peer);
+        // Missing or malformed: fall back to the peer rather than to no limit.
+        assert_eq!(trusted.resolve(&HeaderMap::new(), peer), peer);
+        headers.insert(
+            HeaderName::from_static("cf-connecting-ip"),
+            "not-an-address".parse().unwrap(),
+        );
+        assert_eq!(trusted.resolve(&headers, peer), peer);
+    }
+
+    #[test]
+    fn a_forwarding_chain_a_client_can_write_to_is_never_trusted() {
+        let peer = Some("10.0.0.9".parse().unwrap());
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            HeaderName::from_static("x-forwarded-for"),
+            "1.2.3.4".parse().unwrap(),
+        );
+        let refused = ClientAddress::new(Some("X-Forwarded-For"));
+        assert_eq!(refused.resolve(&headers, peer), peer);
+    }
+
+    #[test]
+    fn one_ipv6_network_shares_one_allowance() {
+        let first: IpAddr = "2001:db8:1:2::1".parse().unwrap();
+        let second: IpAddr = "2001:db8:1:2:ffff::9".parse().unwrap();
+        let elsewhere: IpAddr = "2001:db8:1:3::1".parse().unwrap();
+        assert_eq!(bucket_address(first), bucket_address(second));
+        assert_ne!(bucket_address(first), bucket_address(elsewhere));
+        let mapped: IpAddr = "::ffff:102.89.1.7".parse().unwrap();
+        assert_eq!(
+            bucket_address(mapped),
+            "102.89.1.7".parse::<IpAddr>().unwrap()
+        );
     }
 
     #[test]

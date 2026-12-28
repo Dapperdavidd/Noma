@@ -62,7 +62,7 @@ type Inspection = {
   meeting_note: string | null;
   has_meeting_pin: boolean;
   sharing_location: boolean;
-  property: { id: string; title: string; slug: string };
+  property: { id: string; title: string; slug: string; address: string | null };
   other_party: { id: string; name: string };
 };
 type LocationShare = {
@@ -746,9 +746,17 @@ function Meeting({
     }
   }
 
+  // Kept off the public listing, and given to a guest once the lister confirms.
+  const address = inspection.property.address && (
+    <p>
+      <MapPin size={14} /> <strong>Address:</strong>{" "}
+      {inspection.property.address}
+    </p>
+  );
   if (!host)
     return inspection.meeting_point ? (
       <div className="meeting-point">
+        {address}
         <p>
           <MapPin size={14} /> <strong>Meeting point:</strong>{" "}
           {inspection.meeting_point}
@@ -761,10 +769,18 @@ function Meeting({
           before you travel.
         </p>
       </div>
+    ) : address ? (
+      <div className="meeting-point">
+        {address}
+        <p className="fine-print">
+          The lister has not set a meeting point yet. Tell someone where you are
+          going before you travel.
+        </p>
+      </div>
     ) : (
       <p className="fine-print">
-        The lister has not set a meeting point yet. They will add one and the
-        exact address when they confirm.
+        The lister has not set a meeting point yet. You will see the exact
+        address here once they confirm.
       </p>
     );
 

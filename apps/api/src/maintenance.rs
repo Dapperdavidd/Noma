@@ -154,7 +154,7 @@ pub async fn send_saved_search_alerts(
                 let price = item
                     .get("price")
                     .and_then(Value::as_i64)
-                    .map(|amount| format!("\u{20a6}{amount}"))
+                    .map(crate::seo::naira)
                     .unwrap_or_default();
                 let path = item
                     .get("slug")

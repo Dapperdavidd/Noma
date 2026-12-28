@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Link, Route, Routes } from "react-router-dom";
+import { Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { ArrowRight } from "lucide-react";
 import { api, type User } from "./api";
 import { Auth, Protected } from "./auth";
@@ -26,6 +26,10 @@ import {
   ResetPassword,
   VerifyEmail,
 } from "./pages/PasswordRecovery";
+
+function BillingReturn() {
+  return <Navigate to={`/billing${useLocation().search}`} replace />;
+}
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -97,6 +101,9 @@ export default function App() {
             </>
           }
         />
+        {/* Where the payment provider sends people back to. The query string
+            carries the reference the billing page confirms. */}
+        <Route path="/billing/return" element={<BillingReturn />} />
         <Route
           path="/billing"
           element={

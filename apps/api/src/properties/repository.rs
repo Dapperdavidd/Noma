@@ -156,7 +156,9 @@ pub async fn search(pool: &PgPool, query: &Search) -> Result<Value, ApiError> {
         if v.len() > 200 {
             return Err(bad("Search is too long"));
         }
-        qb.push(" AND (to_tsvector('english',p.title || ' ' || p.description) @@ plainto_tsquery('english',").push_bind(v).push(") OR c.name ILIKE ").push_bind(format!("%{}%",v.replace('%',"\\%").replace('_',"\\_"))).push(" OR a.name ILIKE ").push_bind(format!("%{}%",v.replace('%',"\\%").replace('_',"\\_"))).push(")");
+        // Matched against the place and the type as well as the words, so that
+        // "duplex in Lekki" finds a duplex in Lekki whose title says neither.
+        qb.push(" AND (to_tsvector('english',p.title || ' ' || p.description || ' ' || p.property_type || ' ' || c.name || ' ' || s.name || ' ' || COALESCE(a.name,'')) @@ plainto_tsquery('english',").push_bind(v).push(") OR c.name ILIKE ").push_bind(format!("%{}%",v.replace('%',"\\%").replace('_',"\\_"))).push(" OR a.name ILIKE ").push_bind(format!("%{}%",v.replace('%',"\\%").replace('_',"\\_"))).push(")");
     }
     if let Some(v) = &query.listing_type {
         qb.push(" AND p.listing_type=").push_bind(v);
@@ -381,8 +383,9 @@ pub async fn detail(
     // `to_jsonb(p)` would otherwise include the precise pin, so the two exact
     // coordinate columns are removed for everyone except the lister and an
     // administrator, and the published pin is supplied under the names the
-    // public interface reads.
-    let row:Value=sqlx::query_scalar("SELECT (CASE WHEN p.agent_id=$2 OR $3 THEN to_jsonb(p) ELSE (to_jsonb(p)-'latitude'-'longitude') END) || jsonb_build_object('exact_latitude',CASE WHEN p.agent_id=$2 OR $3 THEN to_jsonb(p.latitude) ELSE 'null'::jsonb END,'exact_longitude',CASE WHEN p.agent_id=$2 OR $3 THEN to_jsonb(p.longitude) ELSE 'null'::jsonb END,'latitude',p.public_latitude,'longitude',p.public_longitude,'city',c.name,'state',s.name,'area',a.name,'images',COALESCE((SELECT jsonb_agg(to_jsonb(i) ORDER BY i.position) FROM property_images i WHERE i.property_id=p.id),'[]'::jsonb),'videos',COALESCE((SELECT jsonb_agg(to_jsonb(v) ORDER BY v.position) FROM property_videos v WHERE v.property_id=p.id),'[]'::jsonb),'amenity_ids',COALESCE((SELECT jsonb_agg(pa.amenity_id) FROM property_amenities pa WHERE pa.property_id=p.id),'[]'::jsonb),'amenities',COALESCE((SELECT jsonb_agg(am.name) FROM amenities am JOIN property_amenities pa ON pa.amenity_id=am.id WHERE pa.property_id=p.id),'[]'::jsonb),'agent',jsonb_build_object('id',u.id,'first_name',u.first_name,'last_name',u.last_name,'phone',u.phone,'whatsapp',u.whatsapp,'telegram',u.telegram,'instagram',u.instagram,'agency_name',ap.agency_name,'role',u.role,'verification_status',COALESCE(ap.verification_status,'unsubmitted'),'rating',COALESCE((SELECT round(avg(r.rating)::numeric,1) FROM agent_reviews r WHERE r.agent_id=u.id),0),'review_count',(SELECT count(*) FROM agent_reviews r WHERE r.agent_id=u.id))) FROM properties p JOIN cities c ON c.id=p.city_id JOIN states s ON s.id=p.state_id LEFT JOIN areas a ON a.id=p.area_id JOIN users u ON u.id=p.agent_id LEFT JOIN agent_profiles ap ON ap.user_id=u.id WHERE p.slug=$1 AND (p.status='active' OR p.agent_id=$2 OR $3)").bind(slug).bind(owner.as_ref().map(|u|u.id)).bind(owner.as_ref().is_some_and(|u|u.role=="admin")).fetch_one(pool).await?;
+    // public interface reads. The street address goes with them: publishing it
+    // beside an approximate pin would undo the approximation.
+    let row:Value=sqlx::query_scalar("SELECT (CASE WHEN p.agent_id=$2 OR $3 THEN to_jsonb(p) WHEN p.location_precision='exact' THEN (to_jsonb(p)-'latitude'-'longitude') ELSE (to_jsonb(p)-'latitude'-'longitude'-'address') END) || jsonb_build_object('exact_latitude',CASE WHEN p.agent_id=$2 OR $3 THEN to_jsonb(p.latitude) ELSE 'null'::jsonb END,'exact_longitude',CASE WHEN p.agent_id=$2 OR $3 THEN to_jsonb(p.longitude) ELSE 'null'::jsonb END,'latitude',p.public_latitude,'longitude',p.public_longitude,'city',c.name,'state',s.name,'area',a.name,'images',COALESCE((SELECT jsonb_agg(to_jsonb(i) ORDER BY i.position) FROM property_images i WHERE i.property_id=p.id),'[]'::jsonb),'videos',COALESCE((SELECT jsonb_agg(to_jsonb(v) ORDER BY v.position) FROM property_videos v WHERE v.property_id=p.id),'[]'::jsonb),'amenity_ids',COALESCE((SELECT jsonb_agg(pa.amenity_id) FROM property_amenities pa WHERE pa.property_id=p.id),'[]'::jsonb),'amenities',COALESCE((SELECT jsonb_agg(am.name) FROM amenities am JOIN property_amenities pa ON pa.amenity_id=am.id WHERE pa.property_id=p.id),'[]'::jsonb),'agent',jsonb_build_object('id',u.id,'first_name',u.first_name,'last_name',u.last_name,'phone',u.phone,'whatsapp',u.whatsapp,'telegram',u.telegram,'instagram',u.instagram,'agency_name',ap.agency_name,'role',u.role,'verification_status',COALESCE(ap.verification_status,'unsubmitted'),'rating',COALESCE((SELECT round(avg(r.rating)::numeric,1) FROM agent_reviews r WHERE r.agent_id=u.id),0),'review_count',(SELECT count(*) FROM agent_reviews r WHERE r.agent_id=u.id))) FROM properties p JOIN cities c ON c.id=p.city_id JOIN states s ON s.id=p.state_id LEFT JOIN areas a ON a.id=p.area_id JOIN users u ON u.id=p.agent_id LEFT JOIN agent_profiles ap ON ap.user_id=u.id WHERE p.slug=$1 AND (p.status='active' OR p.agent_id=$2 OR $3)").bind(slug).bind(owner.as_ref().map(|u|u.id)).bind(owner.as_ref().is_some_and(|u|u.role=="admin")).fetch_one(pool).await?;
     Ok(row)
 }
 pub async fn save(
@@ -795,16 +798,25 @@ pub async fn transition(
     .await?;
     // A listing that is no longer available stops sharing a live location.
     if body.status != "active" {
-        sqlx::query(
-            "UPDATE inspection_location_shares SET stopped_at=now(),latitude=NULL,longitude=NULL
-             WHERE stopped_at IS NULL AND inspection_id IN
-                (SELECT i.id FROM inspections i WHERE i.property_id=$1)",
-        )
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
+        stop_location_shares(&mut tx, id).await?;
     }
     tx.commit().await?;
+    Ok(())
+}
+
+async fn stop_location_shares(
+    tx: &mut sqlx::Transaction<'_, Postgres>,
+    property: Uuid,
+) -> Result<(), ApiError> {
+    sqlx::query(
+        "UPDATE inspection_location_shares
+         SET stopped_at=now(),latitude=NULL,longitude=NULL,accuracy_m=NULL
+         WHERE stopped_at IS NULL AND inspection_id IN
+            (SELECT i.id FROM inspections i WHERE i.property_id=$1)",
+    )
+    .bind(property)
+    .execute(&mut **tx)
+    .await?;
     Ok(())
 }
 
@@ -887,6 +899,9 @@ pub async fn close(
     .bind(reason.trim())
     .execute(&mut *tx)
     .await?;
+    // As with any other listing that comes down, nobody keeps sharing where
+    // they are for it.
+    stop_location_shares(&mut tx, id).await?;
     tx.commit().await?;
     Ok(())
 }

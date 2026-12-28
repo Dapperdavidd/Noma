@@ -1,6 +1,9 @@
 import type { Property } from "./api";
-export const hero =
-  "https://images.unsplash.com/photo-1600607687920-4e2a09cf159d?auto=format&fit=crop&w=2400&q=85";
+// A phone on mobile data should not download the desktop photograph.
+const heroWidth = [900, 1600, 2400].find(
+  (width) => width >= window.innerWidth * Math.min(devicePixelRatio, 2),
+);
+export const hero = `https://images.unsplash.com/photo-1600607687920-4e2a09cf159d?auto=format&fit=crop&w=${heroWidth ?? 2400}&q=80`;
 export const samples: Property[] = [
   [
     "The Palm Residence",
