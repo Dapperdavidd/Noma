@@ -209,8 +209,8 @@ button {
   display: none;
 }
 .hero {
-  height: 720px;
-  min-height: 640px;
+  height: 660px;
+  min-height: 600px;
   background-size: cover;
   background-position: center 57%;
   color: #fff;
@@ -239,6 +239,26 @@ button {
   font-size: 14px;
   color: #e2e4de;
   line-height: 1.75;
+}
+.hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-top: 32px;
+}
+.hero-actions .outline {
+  border-color: #ffffffa6;
+  background: #151a1550;
+  color: #fff;
+}
+.hero-content > .hero-note {
+  margin: 20px 0 0;
+  font-size: 13px;
+}
+.hero-note a {
+  color: #fff;
+  text-decoration: underline;
+  text-underline-offset: 4px;
 }
 .search-wrap {
   margin-top: 35px;
@@ -583,6 +603,9 @@ button {
   justify-content: space-between;
   overflow: hidden;
 }
+.city-card > div:last-of-type {
+  margin-top: auto;
+}
 .city-tag {
   font-size: 8px;
   letter-spacing: 1.5px;
@@ -658,6 +681,11 @@ footer p {
   margin: 18px 0;
   font-size: 13px;
   line-height: 1.6;
+}
+.notice.error {
+  background: #fbece7;
+  color: #8a2f18;
+  border-color: #eac3b7;
 }
 .browse {
   min-height: 70vh;
@@ -1488,7 +1516,7 @@ textarea {
     --hero-gap: 75px;
   }
   .hero {
-    height: 800px;
+    height: 740px;
   }
   .hero h1 {
     font-size: 83px;
@@ -1586,7 +1614,7 @@ textarea {
     padding: 11px 15px;
   }
   .hero {
-    height: 750px;
+    height: 660px;
   }
   .hero-content {
     padding-left: 6%;
@@ -1791,7 +1819,7 @@ textarea {
     display: flex;
   }
   .hero {
-    height: 805px;
+    height: 680px;
     background-position: 61% center;
   }
 

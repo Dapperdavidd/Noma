@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import {
   ArrowUpRight,
   ArrowRight,
@@ -9,18 +9,13 @@ import {
 } from "lucide-react";
 import { api, type Property } from "../api";
 import { hero, samples } from "../demo";
-import { Header, Footer, Notice, SearchBar, PropertyCard } from "../components";
+import { Header, Footer, Notice, PropertyCard } from "../components";
 import { useFavorites } from "../favorites";
 import { useAuth } from "../auth";
+import { continueAsGuest } from "../guest";
 import { usePageMeta } from "../meta";
 
-export function Home() {
-  usePageMeta({
-    title: "NOMA \u2014 Find a place that feels right",
-    description:
-      "Find your place with NOMA. Explore homes, apartments and spaces for sale and rent across Nigeria.",
-  });
-  const { user } = useAuth();
+function FeaturedListings() {
   const [properties, setProperties] = useState<Property[]>([]);
   const [loaded, setLoaded] = useState(false);
   const favorites = useFavorites();
@@ -31,6 +26,52 @@ export function Home() {
       .finally(() => setLoaded(true));
   }, []);
   const preview = loaded && properties.length === 0;
+  return (
+    <section className="section featured">
+      <div className="section-heading">
+        <div>
+          <div className="eyebrow">A PLACE FOR YOUR NEXT CHAPTER</div>
+          <h2>
+            Explore top listings<span className="olive-dot">.</span>
+          </h2>
+        </div>
+        <Link className="text-link" to="/discover">
+          Explore all properties <ArrowRight size={17} />
+        </Link>
+      </div>
+      {favorites.error && <Notice>{favorites.error}</Notice>}
+      <div className="property-grid">
+        {(preview ? samples : properties).map((p) => (
+          <PropertyCard
+            key={p.id}
+            property={p}
+            saved={favorites.ids.includes(p.id)}
+            onSave={favorites.toggle}
+          />
+        ))}
+      </div>
+      {!loaded && <p className="muted">Finding your next place…</p>}
+      {preview && (
+        <p className="sample-note">
+          A glimpse of what’s possible. These are illustrative listings; live
+          listings will appear here when published.
+        </p>
+      )}
+    </section>
+  );
+}
+
+export function Home() {
+  usePageMeta({
+    title: "NOMA \u2014 Find a place that feels right",
+    description:
+      "Find your place with NOMA. Explore homes, apartments and spaces for sale and rent across Nigeria.",
+  });
+  const { user, loading } = useAuth();
+  // Set when somebody followed a link to a search page before choosing how to
+  // use NOMA, so that signing in or browsing carries on to where they wanted.
+  const from = (useLocation().state as { from?: string } | null)?.from;
+  const next = from ? `?next=${encodeURIComponent(from)}` : "";
   return (
     <>
       <Header overlay />
@@ -54,7 +95,37 @@ export function Home() {
               new
               <br className="desktop" /> chapter — we’ll help you feel at home.
             </p>
-            <SearchBar initial />
+            {/* Hidden, not absent, until we know who is here, so the buttons
+                neither change under a finger nor move the page. */}
+            <div
+              className="hero-actions"
+              style={{ visibility: loading ? "hidden" : undefined }}
+            >
+              {user ? (
+                <Link className="button cream" to="/discover">
+                  Browse properties <ArrowRight size={16} />
+                </Link>
+              ) : (
+                <>
+                  <Link className="button cream" to={`/join${next}`}>
+                    Create an account <ArrowRight size={16} />
+                  </Link>
+                  <Link
+                    className="button outline"
+                    to={from ?? "/discover"}
+                    onClick={continueAsGuest}
+                  >
+                    Browse as a guest
+                  </Link>
+                </>
+              )}
+            </div>
+            {!loading && !user && (
+              <p className="hero-note">
+                Already have an account?{" "}
+                <Link to={`/login${next}`}>Sign in</Link>
+              </p>
+            )}
           </div>
           <div className="hero-bottom">
             <span>
@@ -65,37 +136,7 @@ export function Home() {
             </span>
           </div>
         </section>
-        <section className="section featured">
-          <div className="section-heading">
-            <div>
-              <div className="eyebrow">A PLACE FOR YOUR NEXT CHAPTER</div>
-              <h2>
-                Explore top listings<span className="olive-dot">.</span>
-              </h2>
-            </div>
-            <Link className="text-link" to="/discover">
-              Explore all properties <ArrowRight size={17} />
-            </Link>
-          </div>
-          {favorites.error && <Notice>{favorites.error}</Notice>}
-          <div className="property-grid">
-            {(preview ? samples : properties).map((p) => (
-              <PropertyCard
-                key={p.id}
-                property={p}
-                saved={favorites.ids.includes(p.id)}
-                onSave={favorites.toggle}
-              />
-            ))}
-          </div>
-          {!loaded && <p className="muted">Finding your next place…</p>}
-          {preview && (
-            <p className="sample-note">
-              A glimpse of what’s possible. These are illustrative listings;
-              live listings will appear here when published.
-            </p>
-          )}
-        </section>
+        {user && <FeaturedListings />}
         <section className="listing-banner">
           <div className="banner-photo" />
           <div className="banner-title">
@@ -166,23 +207,33 @@ export function Home() {
                 "New possibilities. Familiar warmth.",
                 "photo-1600566753086-00f18fb6b3ea",
               ],
-            ].map(([city, desc, img]) => (
-              <Link
-                to={`/properties?q=${encodeURIComponent(city)}`}
-                className="city-card"
-                key={city}
-                style={{
-                  backgroundImage: `linear-gradient(0deg,rgba(0,0,0,.65),transparent),url(https://images.unsplash.com/${img}?auto=format&fit=crop&w=800&q=80)`,
-                }}
-              >
-                <span className="city-tag">EXPLORE THE CITY</span>
+            ].map(([city, desc, img]) => {
+              const style = {
+                backgroundImage: `linear-gradient(0deg,rgba(0,0,0,.65),transparent),url(https://images.unsplash.com/${img}?auto=format&fit=crop&w=800&q=80)`,
+              };
+              const copy = (
                 <div>
                   <h3>{city}</h3>
                   <p>{desc}</p>
                 </div>
-                <ArrowUpRight />
-              </Link>
-            ))}
+              );
+              return user ? (
+                <Link
+                  to={`/properties?q=${encodeURIComponent(city)}`}
+                  className="city-card"
+                  key={city}
+                  style={style}
+                >
+                  <span className="city-tag">EXPLORE THE CITY</span>
+                  {copy}
+                  <ArrowUpRight />
+                </Link>
+              ) : (
+                <div className="city-card" key={city} style={style}>
+                  {copy}
+                </div>
+              );
+            })}
           </div>
           <p className="sample-note">
             Architectural imagery is illustrative of the NOMA aesthetic.

@@ -744,6 +744,114 @@ test("invalid location hierarchy, privilege escalation and cross-origin mutation
   ).toBe(403);
   await owner.client.dispose();
 });
+test("a visitor sees only the landing page until they sign in or choose to be a guest", async ({
+  page,
+}) => {
+  for (const viewport of [
+    { width: 1280, height: 800 },
+    { width: 390, height: 844 },
+  ]) {
+    await page.setViewportSize(viewport);
+    await page.goto("/");
+    await expect(
+      page.getByRole("link", { name: "Create an account" }),
+    ).toBeVisible();
+    // No search, no Buy, Rent or Short let tabs, and no listings.
+    await expect(
+      page.getByRole("button", { name: "Search properties" }),
+    ).toHaveCount(0);
+    for (const tab of ["Buy", "Rent", "Short let"])
+      await expect(
+        page.getByRole("button", { name: tab, exact: true }),
+      ).toHaveCount(0);
+    await expect(page.locator(".property-card")).toHaveCount(0);
+    await expect(page.locator('main a[href^="/properties"]')).toHaveCount(0);
+  }
+  // A search page sends them to the landing page, and remembers the address.
+  await page.goto("/properties?listing_type=sale");
+  await expect(page).toHaveURL("/");
+  await expect(
+    page.getByRole("main").getByRole("link", { name: "Sign in" }),
+  ).toHaveAttribute("href", /next=%2Fproperties/);
+  await page
+    .getByRole("main")
+    .getByRole("link", { name: "Browse as a guest" })
+    .click();
+  await expect(page).toHaveURL(/\/properties\?listing_type=sale/);
+  await page.reload();
+  await expect(page).toHaveURL(/\/properties\?listing_type=sale/);
+  // The main address is still the landing page for a guest.
+  await page.goto("/");
+  await expect(page.locator(".property-card")).toHaveCount(0);
+});
+test("a failed sign-in says what is wrong, without revealing who has an account", async ({
+  page,
+}) => {
+  const member = await account("user");
+  const messages: string[] = [];
+  for (const email of [member.email, "nobody-here@example.test"]) {
+    await page.goto("/login");
+    await page.getByLabel("Email address").fill(email);
+    await page
+      .getByLabel("Password", { exact: true })
+      .fill("not-the-right-passphrase");
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page.getByRole("alert")).toContainText("don’t match");
+    messages.push((await page.getByRole("alert").textContent()) || "");
+  }
+  expect(messages[0]).toBe(messages[1]);
+  await member.client.dispose();
+});
+test("registering an email twice says so, and points to signing in", async () => {
+  const member = await account("user");
+  const again = await member.client.post(`${baseURL}/auth/register`, {
+    data: {
+      email: member.email,
+      password: "Integration-test-passphrase!",
+      first_name: "Noma",
+      last_name: "Tester",
+    },
+  });
+  expect(again.status()).toBe(409);
+  expect((await again.json()).error).toContain("already exists. Sign in");
+  await member.client.dispose();
+});
+test("joining with Google uses the account type chosen on the form", async ({
+  page,
+}) => {
+  // Google itself cannot run here, so its script is replaced by a button that
+  // hands back a credential, and the request NOMA then makes is inspected.
+  await page.route("**/api/v1/auth/providers", (route) =>
+    route.fulfill({ json: { google_client_id: "test", email: false } }),
+  );
+  await page.route("https://accounts.google.com/gsi/client", (route) =>
+    route.fulfill({
+      contentType: "text/javascript",
+      body: `let callback;
+        window.google = { accounts: { id: {
+          initialize(options) { callback = options.callback; },
+          renderButton(target) {
+            const button = document.createElement("button");
+            button.textContent = "Google";
+            button.onclick = () => callback({ credential: "test" });
+            target.append(button);
+          },
+        } } };`,
+    }),
+  );
+  await page.route("**/api/v1/auth/google", (route) =>
+    route.fulfill({ status: 400, json: { error: "Stopped by the test" } }),
+  );
+  await page.goto("/join");
+  const google = page.getByRole("button", { name: "Google" });
+  await expect(google).toBeVisible();
+  await page.getByLabel("I’m here to").selectOption("agent");
+  // The button is drawn again for the new choice.
+  await expect(google).toHaveCount(1);
+  const sent = page.waitForRequest("**/api/v1/auth/google");
+  await google.click();
+  expect((await sent).postDataJSON().role).toBe("agent");
+});
 test("homepage and mobile search remain usable", async ({ page }) => {
   await page.goto("/");
   await expect(
@@ -755,9 +863,6 @@ test("homepage and mobile search remain usable", async ({ page }) => {
   });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
-  await expect(
-    page.getByRole("button", { name: "Search properties" }),
-  ).toBeVisible();
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(390);
@@ -765,6 +870,13 @@ test("homepage and mobile search remain usable", async ({ page }) => {
     path: "test-results/home-mobile.png",
     fullPage: true,
   });
+  await page
+    .getByRole("main")
+    .getByRole("link", { name: "Browse as a guest" })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Search properties" }),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Toggle navigation" }).click();
   await expect(
     page
@@ -2437,6 +2549,7 @@ test("the map actually renders and loads tiles in the browser", async ({
     if (message.type() === "error") failures.push(message.text());
   });
 
+  await page.addInitScript(() => localStorage.setItem("noma-guest", "1"));
   await page.goto("/properties");
   await page.getByRole("button", { name: "Map", exact: true }).click();
 

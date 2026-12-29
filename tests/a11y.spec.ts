@@ -1,6 +1,13 @@
 import { test, expect, request } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 
+/// Search pages open only for members and guests. Most tests here are about
+/// what is on those pages, so the browser has already chosen to be a guest;
+/// the landing page test covers making that choice.
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("noma-guest", "1"));
+});
+
 /// Wait until a page is rendered enough to audit.
 ///
 /// Deliberately not `networkidle`: a page showing a map streams tiles for as
@@ -36,6 +43,18 @@ const pages: [string, string][] = [
   ["join", "/join"],
   ["console gate", "/console"],
 ];
+
+test("accessibility: a failed sign-in", async ({ page }) => {
+  await page.goto("/login");
+  await page.getByLabel("Email address").fill("nobody@example.test");
+  await page.getByLabel("Password", { exact: true }).fill("wrong-passphrase-1");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  const results = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+    .analyze();
+  expect(results.violations.map((violation) => violation.id)).toEqual([]);
+});
 
 /// Signed-in pages carry most of the forms this release added, so they are
 /// checked with a real account rather than skipped.

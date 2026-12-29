@@ -4,6 +4,7 @@ import { ArrowRight } from "lucide-react";
 import { api, type User } from "./api";
 import { Auth, Protected } from "./auth";
 import { Header, Footer } from "./components";
+import { Browsable } from "./guest";
 import { AgentProfile } from "./pages/AgentProfile";
 import { Account } from "./pages/Account";
 import { Console, AcceptInvitation } from "./console/Console";
@@ -50,7 +51,14 @@ export default function App() {
     <Auth.Provider value={{ user, loading, refresh }}>
       <Routes>
         <Route path="/" element={<Home />} />
-        <Route path="/properties" element={<Browse />} />
+        <Route
+          path="/properties"
+          element={
+            <Browsable>
+              <Browse />
+            </Browsable>
+          }
+        />
         <Route path="/properties/:slug" element={<Detail />} />
         <Route path="/agents/:id" element={<PublicAgentProfile />} />
         <Route path="/login" element={<Authentication key="login" />} />
@@ -58,7 +66,14 @@ export default function App() {
         <Route path="/forgot-password" element={<ForgotPassword />} />
         <Route path="/reset-password" element={<ResetPassword />} />
         <Route path="/verify-email" element={<VerifyEmail />} />
-        <Route path="/discover" element={<Discover />} />
+        <Route
+          path="/discover"
+          element={
+            <Browsable>
+              <Discover />
+            </Browsable>
+          }
+        />
         <Route
           path="/saved-searches"
           element={

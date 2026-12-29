@@ -256,7 +256,13 @@ pub async fn register(
     let hash = password_hash(body.password.clone()).await?;
     let mut tx = pool.begin().await?;
     let id = Uuid::new_v4();
-    let user=sqlx::query_as::<_,User>("INSERT INTO users(id,email,password_hash,first_name,last_name,role) VALUES($1,$2,$3,$4,$5,$6) RETURNING id,email,first_name,last_name,phone,whatsapp,telegram,instagram,role,is_verified,true AS has_password").bind(id).bind(email).bind(hash).bind(first).bind(last).bind(role).fetch_one(&mut *tx).await?;
+    let user=sqlx::query_as::<_,User>("INSERT INTO users(id,email,password_hash,first_name,last_name,role) VALUES($1,$2,$3,$4,$5,$6) RETURNING id,email,first_name,last_name,phone,whatsapp,telegram,instagram,role,is_verified,true AS has_password").bind(id).bind(email).bind(hash).bind(first).bind(last).bind(role).fetch_one(&mut *tx).await.map_err(|error| match &error {
+        sqlx::Error::Database(database) if database.is_unique_violation() => ApiError(
+            StatusCode::CONFLICT,
+            "An account with this email already exists. Sign in instead, or reset your password.",
+        ),
+        _ => error.into(),
+    })?;
     if role == "agent" {
         sqlx::query("INSERT INTO agent_profiles(id,user_id) VALUES($1,$2)")
             .bind(Uuid::new_v4())
@@ -271,13 +277,21 @@ pub async fn register(
     }
     sign_in(&req, &pool, user).await
 }
+/// One answer for an unknown email, a wrong password and an account that only
+/// uses Google, so that it never reveals which emails have accounts.
+fn wrong_credentials() -> ApiError {
+    ApiError(
+        StatusCode::UNAUTHORIZED,
+        "That email and password don’t match a NOMA account. Check them and try again, or use Google if that’s how you joined.",
+    )
+}
 pub async fn login(
     req: HttpRequest,
     pool: web::Data<PgPool>,
     body: web::Json<Credentials>,
 ) -> Result<HttpResponse, ApiError> {
     if body.password.len() > 128 {
-        return Err(unauthorized());
+        return Err(wrong_credentials());
     }
     let row = sqlx::query_as::<_, (Uuid, Option<String>)>(
         "SELECT id,password_hash FROM users WHERE email=$1 AND is_active",
@@ -285,13 +299,13 @@ pub async fn login(
     .bind(body.email.trim().to_lowercase())
     .fetch_optional(pool.get_ref())
     .await?
-    .ok_or_else(unauthorized)?;
+    .ok_or_else(wrong_credentials)?;
     let valid = match row.1 {
         Some(hash) => password_valid(hash, body.password.clone()).await?,
         None => false,
     };
     if !valid {
-        return Err(unauthorized());
+        return Err(wrong_credentials());
     }
     let user = sqlx::query_as::<_, User>(
         "SELECT id,email,first_name,last_name,phone,whatsapp,telegram,instagram,role,is_verified,(password_hash IS NOT NULL) AS has_password FROM users WHERE id=$1",

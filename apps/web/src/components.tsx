@@ -18,10 +18,20 @@ import {
 import { api, asNumber, money, type Property } from "./api";
 import { hero } from "./demo";
 import { useAuth } from "./auth";
+import { continueAsGuest, isGuest } from "./guest";
 
-export function Notice({ children }: { children: ReactNode }) {
+export function Notice({
+  children,
+  error = false,
+}: {
+  children: ReactNode;
+  error?: boolean;
+}) {
   return (
-    <div className="notice" role="status">
+    <div
+      className={error ? "notice error" : "notice"}
+      role={error ? "alert" : "status"}
+    >
       {children}
     </div>
   );
@@ -61,8 +71,21 @@ export function Header({ overlay = false }: { overlay?: boolean }) {
           {open ? <X /> : <Menu />}
         </button>
         <nav className={open ? "open" : ""} onClick={() => setOpen(false)}>
-          <NavLink to="/discover">Discover</NavLink>
-          <NavLink to="/properties?listing_type=rent">Rent</NavLink>
+          {/* The landing page never opens straight onto listings for somebody
+              who has not signed in: they choose to look around first. */}
+          {user || (isGuest() && !overlay) ? (
+            <>
+              <NavLink to="/discover">Discover</NavLink>
+              <NavLink to="/properties?listing_type=rent">Rent</NavLink>
+            </>
+          ) : (
+            <>
+              <Link to="/discover" onClick={continueAsGuest}>
+                Browse as a guest
+              </Link>
+              <NavLink to="/help">Help centre</NavLink>
+            </>
+          )}
           {user && <NavLink to="/dashboard/new">List property</NavLink>}
         </nav>
         <div className="header-actions">
@@ -126,8 +149,16 @@ export function Footer() {
         </p>
       </div>
       <div className="footer-links">
-        <Link to="/discover">Discover properties</Link>
-        <Link to="/properties?listing_type=rent">Find a rental</Link>
+        {user || isGuest() ? (
+          <>
+            <Link to="/discover">Discover properties</Link>
+            <Link to="/properties?listing_type=rent">Find a rental</Link>
+          </>
+        ) : (
+          <Link to="/discover" onClick={continueAsGuest}>
+            Browse as a guest
+          </Link>
+        )}
         {user && <Link to="/dashboard/new">List your property</Link>}
         {user && <Link to="/saved-searches">Saved searches</Link>}
         {user && <Link to="/account">Your profile</Link>}
@@ -151,7 +182,7 @@ export function Footer() {
     </footer>
   );
 }
-export function SearchBar({ initial = false }: { initial?: boolean }) {
+export function SearchBar() {
   const [params] = useSearchParams();
   const selected = params.get("listing_type");
   const [type, setType] = useState(
@@ -167,10 +198,7 @@ export function SearchBar({ initial = false }: { initial?: boolean }) {
     navigate(`/properties?${query}`);
   }
   return (
-    <form
-      onSubmit={submit}
-      className={initial ? "search-wrap" : "search-wrap compact"}
-    >
+    <form onSubmit={submit} className="search-wrap compact">
       <div className="search-tabs">
         {[
           ["sale", "Buy"],
@@ -184,12 +212,10 @@ export function SearchBar({ initial = false }: { initial?: boolean }) {
             key={value}
             onClick={() => {
               setType(value);
-              if (!initial) {
-                const next = new URLSearchParams(params);
-                next.set("listing_type", value);
-                next.delete("cursor");
-                navigate(`/properties?${next}`);
-              }
+              const next = new URLSearchParams(params);
+              next.set("listing_type", value);
+              next.delete("cursor");
+              navigate(`/properties?${next}`);
             }}
           >
             {label}
