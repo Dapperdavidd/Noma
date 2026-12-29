@@ -112,14 +112,22 @@ pub async fn update(
         || body
             .website_url
             .as_deref()
-            .is_some_and(|url| !url.is_empty() && (!url.starts_with("https://") || url.len() > 500))
-        || body.profile_image_url.as_deref().is_some_and(|url| {
-            !url.is_empty() && (!url.starts_with("https://") || url.len() > 2000)
-        })
+            .is_some_and(|url| url.len() > 500)
+        || body
+            .profile_image_url
+            .as_deref()
+            .is_some_and(|url| url.len() > 2000)
     {
         return Err(bad(
-            "Review the profile lengths, links, experience and service areas",
+            "Something is too long: list up to 12 service areas, and keep the text and links shorter",
         ));
+    }
+    if [&body.website_url, &body.profile_image_url]
+        .into_iter()
+        .filter_map(optional)
+        .any(|url| !url.starts_with("https://"))
+    {
+        return Err(bad("Website and photo links must start with https://"));
     }
     let mut tx = pool.begin().await?;
     sqlx::query(

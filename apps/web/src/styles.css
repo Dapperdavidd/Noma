@@ -3899,3 +3899,204 @@ main:focus,
 main:focus-visible {
   outline: none;
 }
+
+/* ---------- Audit fixes ---------- */
+
+/* The menu holds everything the header has no room for. It opens from a button
+   at every width where the full row of links does not fit. */
+.nav-account {
+  display: none;
+}
+.header-actions .sign-in {
+  max-width: 11rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.preference-toggle input[type="checkbox"] {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 1px 0 0;
+}
+.account-grid .preference-toggle {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+}
+.inquiry-form {
+  margin-top: 22px;
+}
+.property-location .fine-print + .button {
+  margin-top: 14px;
+}
+.account-grid form .fine-print + .button {
+  margin-top: 14px;
+}
+.listing-form .fine-print + h2 {
+  margin-top: 34px;
+}
+.pin-search > .button {
+  margin-top: 10px;
+}
+.notice a {
+  text-decoration: underline;
+}
+
+@media (max-width: 800px) {
+  .header-actions {
+    margin-left: auto;
+  }
+  .mobile-menu {
+    display: flex;
+    margin-left: 0;
+    order: 3;
+  }
+  .header nav {
+    display: none;
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: var(--header-height);
+    z-index: 20;
+    padding: 14px 6%;
+    background: #f7f6f1;
+    color: #28311f;
+    box-shadow: 0 12px 20px #0002;
+  }
+  .header nav.open {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+  }
+  .header nav > a:nth-child(n),
+  .nav-account a,
+  .nav-account button {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    min-height: 44px;
+    padding: 0;
+    font-size: 15px;
+    text-align: left;
+  }
+  .nav-account {
+    display: block;
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px solid var(--line);
+  }
+  .header:not(.overlay) {
+    position: relative;
+  }
+  .header-actions.signed-in .notification-button {
+    display: inline-flex;
+  }
+  .header-actions .sign-in {
+    display: inline-flex;
+    align-items: center;
+    min-height: 40px;
+  }
+
+  /* An iPhone zooms the whole page in when a field with smaller text than this
+     is tapped, and leaves it zoomed. */
+  #root input:not([type="checkbox"], [type="radio"]),
+  #root select,
+  #root textarea {
+    font-size: 16px;
+  }
+
+  /* Room for a thumb on links that stand alone. */
+  .text-link,
+  .footer-links a,
+  .auth-switch a {
+    min-height: 32px;
+  }
+  .footer-links a {
+    display: inline-flex;
+    align-items: center;
+  }
+  p .text-link,
+  .fine-print .text-link {
+    min-height: 0;
+  }
+}
+
+@media (max-width: 640px) {
+  .saved-search-main {
+    flex: none;
+    width: 100%;
+  }
+}
+
+@media (max-width: 560px) {
+  /* The greeting gives way to the bell and the menu on the smallest phones. */
+  .header-actions.signed-in .sign-in {
+    display: none;
+  }
+  .search-tabs {
+    width: 100%;
+  }
+  .search-tabs button {
+    flex: 1;
+    padding: 10px 4px;
+  }
+  .notification-heading {
+    flex-wrap: wrap;
+    gap: 14px;
+  }
+  .results-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .result-count {
+    padding-top: 0;
+    white-space: nowrap;
+  }
+  .result-controls {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  /* A listing in the dashboard: the photo beside its details, then its actions
+     on their own row, instead of four columns across a phone. */
+  .management-list article:has(> img) {
+    display: grid;
+    grid-template-columns: 80px minmax(0, 1fr);
+    align-items: start;
+    gap: 12px 14px;
+  }
+  .management-list article:has(> img) > select {
+    grid-column: 1 / -1;
+  }
+  .management-list h3 {
+    font-size: 15px;
+  }
+  .management-list article:has(> img) > .text-link {
+    grid-column: 1;
+    margin-left: 0;
+  }
+  .management-list article:has(> img) > .management-actions {
+    display: flex;
+    grid-column: 2;
+    flex-wrap: wrap;
+    gap: 8px 22px;
+  }
+  .management-list h3 a,
+  .management-list a:has(> h3) {
+    display: block;
+    padding: 4px 0;
+  }
+  .result-controls .sort select {
+    max-width: none;
+  }
+  .management-list select {
+    width: 100%;
+  }
+
+  .listing-form .form-row.three {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+}

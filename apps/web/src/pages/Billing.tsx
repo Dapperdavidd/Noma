@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { BadgeCheck, CreditCard, Sparkles } from "lucide-react";
+import { ArrowRight, BadgeCheck, CreditCard, Sparkles } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, money, type Property } from "../api";
 import { Notice } from "../components";
+import { usePageMeta } from "../meta";
 
 type Product = {
   id: string;
@@ -28,6 +29,8 @@ type Page<T> = { data: T[] };
 
 export function Billing() {
   const [params] = useSearchParams();
+  const [loaded, setLoaded] = useState(false);
+  usePageMeta({ title: "Plans and promotion | NOMA", noindex: true });
   const [catalog, setCatalog] = useState<Catalog>({ enabled: false, data: [] });
   const [purchases, setPurchases] = useState<Purchase[]>([]);
   const [properties, setProperties] = useState<Property[]>([]);
@@ -44,6 +47,7 @@ export function Billing() {
         api<Page<Property>>("/dashboard/properties?limit=50"),
       ]);
       setCatalog(nextCatalog);
+      setLoaded(true);
       setPurchases(history);
       const active = listings.data.filter(
         (property) => property.status === "active",
@@ -110,12 +114,12 @@ export function Billing() {
           </p>
         </div>
         <Link className="text-link" to="/dashboard">
-          Property dashboard
+          Property dashboard <ArrowRight size={15} />
         </Link>
       </div>
-      {error && <Notice>{error}</Notice>}
-      {message && <Notice>{message}</Notice>}
-      {!catalog.enabled && (
+      {error && <Notice error>{error}</Notice>}
+      {message && <Notice reveal>{message}</Notice>}
+      {loaded && !catalog.enabled && (
         <Notice>
           Paid plans are not open during early access. Your ordinary listings
           and account remain available.

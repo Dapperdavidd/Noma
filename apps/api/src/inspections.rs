@@ -1,7 +1,7 @@
 use crate::{
     auth,
     email::EmailClient,
-    error::{ApiError, bad},
+    error::{ApiError, bad, conflict},
     notifications,
 };
 use actix_web::{HttpRequest, HttpResponse, http::StatusCode, web};
@@ -53,7 +53,10 @@ pub async fn create(
         .bind(body.proposed_at)
         .bind(body.note.trim())
         .execute(&mut *tx)
-        .await?;
+        .await
+        .map_err(conflict(
+            "You already have an open inspection request for this property. Track it from your dashboard",
+        ))?;
     sqlx::query(
         "INSERT INTO inspection_events(id,inspection_id,actor_id,status,note)
          VALUES($1,$2,$3,'requested',$4)",
@@ -308,7 +311,8 @@ pub async fn review(
         .bind(body.professionalism)
         .bind(body.comment.trim())
         .execute(&mut *tx)
-        .await?;
+        .await
+        .map_err(conflict("You have already reviewed this inspection"))?;
     sqlx::query(
         "INSERT INTO notifications(id,user_id,kind,title,body,href)
          VALUES($1,$2,'review_received','New customer review',$3,$4)",

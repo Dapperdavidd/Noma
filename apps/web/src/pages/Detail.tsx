@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useLocation, useParams } from "react-router-dom";
 import {
   ArrowRight,
   ArrowLeft,
@@ -20,7 +20,16 @@ import {
   CircleDollarSign,
   CalendarCheck,
 } from "lucide-react";
-import { api, coordinatesOf, money, type Property } from "../api";
+import {
+  api,
+  ApiError,
+  coordinatesOf,
+  label,
+  money,
+  propertyFacts,
+  whatsappUrl,
+  type Property,
+} from "../api";
 import { hero } from "../demo";
 import { Header, Footer, Notice } from "../components";
 import { useAuth } from "../auth";
@@ -33,6 +42,12 @@ export function Detail() {
   const { slug } = useParams();
   const [p, setP] = useState<Property | null>(null);
   const [error, setError] = useState("");
+  const [missing, setMissing] = useState(false);
+  /// What went wrong with one of the forms, shown beside that form.
+  const [problem, setProblem] = useState<{
+    form: "inquiry" | "inspection" | "report";
+    text: string;
+  } | null>(null);
   const [sent, setSent] = useState(false);
   const [sending, setSending] = useState(false);
   const [reported, setReported] = useState(false);
@@ -41,11 +56,12 @@ export function Detail() {
   const [requestingInspection, setRequestingInspection] = useState(false);
   const [selected, setSelected] = useState(0);
   const { user } = useAuth();
+  const from = (useLocation().state as { from?: string } | null)?.from;
   const favorites = useFavorites();
   usePageMeta({
     title: p ? `${p.title} — ${money(p.price)} | NOMA` : "Property | NOMA",
     description: p
-      ? `${p.property_type} in ${[p.area, p.city].filter(Boolean).join(", ")}. ${
+      ? `${label(p.property_type)} in ${[p.area, p.city].filter(Boolean).join(", ")}. ${
           p.description?.slice(0, 150) || ""
         }`
       : undefined,
@@ -53,13 +69,22 @@ export function Detail() {
   useEffect(() => {
     setP(null);
     setError("");
+    setMissing(false);
+    setProblem(null);
+    setSelected(0);
+    setSent(false);
+    setReported(false);
+    setInspectionRequested(false);
     api<Property>(`/properties/${slug}`)
       .then(setP)
-      .catch((e) => setError(e.message));
+      .catch((e: ApiError) =>
+        e.status === 404 ? setMissing(true) : setError(e.message),
+      );
   }, [slug]);
   async function inquire(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setSending(true);
+    setProblem(null);
     try {
       await api(`/properties/${p!.id}/inquiries`, {
         method: "POST",
@@ -67,7 +92,7 @@ export function Detail() {
       });
       setSent(true);
     } catch (e) {
-      setError((e as Error).message);
+      setProblem({ form: "inquiry", text: (e as Error).message });
     } finally {
       setSending(false);
     }
@@ -75,15 +100,15 @@ export function Detail() {
   async function report(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setReporting(true);
+    setProblem(null);
     try {
       await api(`/properties/${p!.id}/reports`, {
         method: "POST",
         body: JSON.stringify(Object.fromEntries(new FormData(e.currentTarget))),
       });
       setReported(true);
-      setError("");
     } catch (e) {
-      setError((e as Error).message);
+      setProblem({ form: "report", text: (e as Error).message });
     } finally {
       setReporting(false);
     }
@@ -91,7 +116,7 @@ export function Detail() {
   async function requestInspection(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setRequestingInspection(true);
-    setError("");
+    setProblem(null);
     const values = Object.fromEntries(new FormData(e.currentTarget));
     try {
       await api(`/properties/${p!.id}/inspections`, {
@@ -103,20 +128,36 @@ export function Detail() {
       });
       setInspectionRequested(true);
     } catch (e) {
-      setError((e as Error).message);
+      setProblem({ form: "inspection", text: (e as Error).message });
     } finally {
       setRequestingInspection(false);
     }
   }
+  const facts = p && propertyFacts(p);
+  const own = !!user && user.id === p?.agent?.id;
+  const lister =
+    p?.lister_relationship === "authorized_agent" ? "agent" : "owner";
   return (
     <>
       <Header />
       <main id="main" className="section detail">
-        <Link to="/properties" className="text-link">
+        <Link to={from || "/properties"} className="text-link">
           <ArrowLeft size={16} /> Back to properties
         </Link>
-        {error && <Notice>{error}</Notice>}
-        {p ? (
+        {error && <Notice error>{error}</Notice>}
+        {missing && (
+          <div className="empty">
+            <h1>This listing isn’t here any more.</h1>
+            <p>
+              It may have been rented, sold or taken down, or the link may be
+              wrong.
+            </p>
+            <Link to="/properties" className="button olive">
+              See other properties <ArrowRight size={16} />
+            </Link>
+          </div>
+        )}
+        {p && facts ? (
           <>
             <div className="detail-heading">
               <div>
@@ -126,7 +167,7 @@ export function Detail() {
                     : p.listing_type === "rent"
                       ? "FOR RENT"
                       : "SHORT LET"}{" "}
-                  · {p.property_type}
+                  · {p.property_type.toUpperCase()}
                 </div>
                 <h1>{p.title}</h1>
                 <p className="muted">
@@ -141,10 +182,17 @@ export function Detail() {
                   size={18}
                   fill={favorites.ids.includes(p.id) ? "currentColor" : "none"}
                 />
-                Save property
+                {favorites.ids.includes(p.id) ? "Saved" : "Save property"}
               </button>
             </div>
-            {favorites.error && <Notice>{favorites.error}</Notice>}
+            {favorites.error && <Notice error>{favorites.error}</Notice>}
+            {p.status !== "active" && (
+              <Notice>
+                {p.status === "draft"
+                  ? "This is a draft. Only you can see it until you publish it from your dashboard."
+                  : `This listing is marked ${p.status}, so the public cannot see it.`}
+              </Notice>
+            )}
             <div className="gallery">
               <img
                 className="main-photo"
@@ -189,18 +237,24 @@ export function Detail() {
             <div className="detail-columns">
               <div>
                 <div className="detail-stats">
-                  <span>
-                    <BedDouble />
-                    {p.bedrooms ?? "—"} bedrooms
-                  </span>
-                  <span>
-                    <Bath />
-                    {p.bathrooms ?? "—"} bathrooms
-                  </span>
-                  <span>
-                    <Maximize />
-                    {p.size_sqm ?? "—"} sqm
-                  </span>
+                  {facts.bedrooms && (
+                    <span>
+                      <BedDouble />
+                      {facts.bedrooms}
+                    </span>
+                  )}
+                  {facts.bathrooms && (
+                    <span>
+                      <Bath />
+                      {facts.bathrooms}
+                    </span>
+                  )}
+                  {facts.size && (
+                    <span>
+                      <Maximize />
+                      {facts.size}
+                    </span>
+                  )}
                 </div>
                 <h2>A closer look.</h2>
                 <p className="description">{p.description}</p>
@@ -268,15 +322,18 @@ export function Detail() {
                         <Star size={13} fill="currentColor" />{" "}
                         {p.agent.rating || "New"}
                         {p.agent.review_count > 0 &&
-                          ` · ${p.agent.review_count} reviews`}
+                          ` · ${p.agent.review_count} ${p.agent.review_count === 1 ? "review" : "reviews"}`}
                       </small>
                     )}
                   </div>
                 </div>
-                {p.agent?.whatsapp && (
+                {p.agent?.whatsapp && !own && (
                   <a
                     className="button whatsapp full"
-                    href={`https://wa.me/${p.agent.whatsapp.replace(/\D/g, "")}?text=${encodeURIComponent(`Hello, I’m interested in ${p.title} on NOMA.`)}`}
+                    href={whatsappUrl(
+                      p.agent.whatsapp,
+                      `Hello, I’m interested in ${p.title} on NOMA.`,
+                    )}
                     target="_blank"
                     rel="noreferrer"
                   >
@@ -284,7 +341,7 @@ export function Detail() {
                   </a>
                 )}
                 <div className="social-contact-links">
-                  {p.agent?.telegram && (
+                  {!own && p.agent?.telegram && (
                     <a
                       className="text-link"
                       href={`https://t.me/${p.agent.telegram.replace(/^@/, "")}`}
@@ -294,7 +351,7 @@ export function Detail() {
                       Telegram <Send size={14} />
                     </a>
                   )}
-                  {p.agent?.instagram && (
+                  {!own && p.agent?.instagram && (
                     <a
                       className="text-link"
                       href={`https://instagram.com/${p.agent.instagram.replace(/^@/, "")}`}
@@ -312,8 +369,11 @@ export function Detail() {
                     </h3>
                     {inspectionRequested ? (
                       <Notice>
-                        Inspection requested. Track it from your property
-                        dashboard.
+                        Inspection requested.{" "}
+                        <Link to="/dashboard?tab=inspections">
+                          Track it from your dashboard
+                        </Link>
+                        .
                       </Notice>
                     ) : user ? (
                       <form onSubmit={requestInspection}>
@@ -323,6 +383,8 @@ export function Detail() {
                             name="proposed_at"
                             type="datetime-local"
                             required
+                            min={localTime(0)}
+                            max={localTime(180)}
                           />
                         </label>
                         <label>
@@ -335,6 +397,9 @@ export function Detail() {
                             defaultValue="I would like to inspect this property. Please confirm if this time works."
                           />
                         </label>
+                        {problem?.form === "inspection" && (
+                          <Notice error>{problem.text}</Notice>
+                        )}
                         <button
                           className="button outline full"
                           disabled={requestingInspection}
@@ -354,13 +419,20 @@ export function Detail() {
                     )}
                   </div>
                 )}
-                {sent ? (
+                {own ? (
+                  <Link
+                    className="button olive full"
+                    to={`/dashboard/edit/${p.slug}`}
+                  >
+                    Edit your listing <ArrowRight size={16} />
+                  </Link>
+                ) : sent ? (
                   <Notice>
-                    Your inquiry has been sent. The agent can now respond using
-                    your account email.
+                    Your message has been sent. The {lister} can reply to your
+                    account email.
                   </Notice>
                 ) : user ? (
-                  <form onSubmit={inquire}>
+                  <form className="inquiry-form" onSubmit={inquire}>
                     <label>
                       Your message
                       <textarea
@@ -371,8 +443,11 @@ export function Detail() {
                         defaultValue="Hello, I’m interested in this property. Could we arrange a viewing?"
                       />
                     </label>
+                    {problem?.form === "inquiry" && (
+                      <Notice error>{problem.text}</Notice>
+                    )}
                     <button className="button olive full" disabled={sending}>
-                      {sending ? "Sending…" : "Contact agent"}
+                      {sending ? "Sending…" : `Contact ${lister}`}
                       <MessageCircle size={17} />
                     </button>
                   </form>
@@ -381,14 +456,16 @@ export function Detail() {
                     className="button olive full"
                     to={`/login?next=${encodeURIComponent(`/properties/${p.slug}`)}`}
                   >
-                    Sign in to contact agent <ArrowRight size={16} />
+                    Sign in to contact {lister} <ArrowRight size={16} />
                   </Link>
                 )}
-                <p className="fine-print">
-                  Visit the property and verify ownership before making a
-                  payment.
-                </p>
-                {user && user.id !== p.agent?.id && (
+                {!own && (
+                  <p className="fine-print">
+                    Visit the property and verify ownership before making a
+                    payment.
+                  </p>
+                )}
+                {user && !own && (
                   <details className="report-property">
                     <summary>
                       <AlertTriangle size={14} /> Report this listing
@@ -425,6 +502,9 @@ export function Detail() {
                             placeholder="Tell the review team what you noticed."
                           />
                         </label>
+                        {problem?.form === "report" && (
+                          <Notice error>{problem.text}</Notice>
+                        )}
                         <button
                           className="button outline full"
                           disabled={reporting}
@@ -439,12 +519,20 @@ export function Detail() {
             </div>
           </>
         ) : (
-          !error && <div className="skeleton" />
+          !error && !missing && <div className="skeleton" />
         )}
       </main>
       <Footer />
     </>
   );
+}
+
+/// The visitor's own clock in the form a date and time field takes. Requests
+/// can be made up to 180 days ahead.
+function localTime(daysAhead: number) {
+  const date = new Date(Date.now() + daysAhead * 86_400_000);
+  date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
+  return date.toISOString().slice(0, 16);
 }
 
 /// The area is optional, and some cities share their state's name.
@@ -500,7 +588,7 @@ function PropertyLocation({ property }: { property: Property }) {
 function MoveInCost({ property }: { property: Property }) {
   const lines = (
     [
-      ["Rent or price", property.price],
+      [property.listing_type === "sale" ? "Price" : "Rent", property.price],
       ["Service charge", property.service_charge],
       ["Caution deposit", property.caution_deposit],
       ["Agency fee", property.agency_fee],
@@ -512,15 +600,20 @@ function MoveInCost({ property }: { property: Property }) {
     number,
   ][];
   const total = property.move_in_total;
-  if (lines.length <= 1 && typeof total !== "number")
+  if (lines.length <= 1)
     return (
-      <p className="fine-print">
-        This lister has not itemised deposits or fees. Ask what else is payable
-        before you commit to anything.
-      </p>
+      <>
+        <p className="fine-print">
+          This lister has not itemised deposits or fees. Ask what else is
+          payable before you commit to anything.
+        </p>
+        {property.fees_note && (
+          <p className="fine-print">{property.fees_note}</p>
+        )}
+      </>
     );
   return (
-    <details className="move-in-cost" open={lines.length > 1}>
+    <details className="move-in-cost" open>
       <summary>
         <CircleDollarSign size={15} />
         {typeof total === "number"

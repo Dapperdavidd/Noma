@@ -109,6 +109,12 @@ export async function api<T>(path: string, options?: RequestInit): Promise<T> {
     credentials: "include",
     ...options,
     headers: { "Content-Type": "application/json", ...options?.headers },
+  }).catch(() => {
+    // The browser's own wording is "Failed to fetch" or "Load failed".
+    throw new ApiError(
+      "NOMA could not be reached. Check your connection and try again.",
+      0,
+    );
   });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
@@ -139,6 +145,44 @@ export function coordinatesOf(property: Property): Coordinates | null {
   return latitude === null || longitude === null
     ? null
     : { latitude, longitude };
+}
+
+/// "short_let" as "Short let".
+export function label(value: string) {
+  const words = value.replace(/_/g, " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/// The rooms and size worth showing. Land has no rooms, a studio has no
+/// separate bedroom, and a detail nobody filled in is left out rather than
+/// shown as a dash.
+export function propertyFacts(property: Property) {
+  const count = (value: number, word: string) =>
+    `${value} ${word}${value === 1 ? "" : "s"}`;
+  const rooms = property.property_type !== "land";
+  const homely = ["apartment", "house", "duplex"].includes(
+    property.property_type,
+  );
+  const { bedrooms, bathrooms, size_sqm: size } = property;
+  return {
+    bedrooms:
+      !rooms || bedrooms === null || (bedrooms === 0 && !homely)
+        ? null
+        : bedrooms === 0
+          ? "Studio"
+          : count(bedrooms, "bedroom"),
+    bathrooms: !rooms || !bathrooms ? null : count(bathrooms, "bathroom"),
+    size: size === null ? null : `${size.toLocaleString("en-NG")} sqm`,
+  };
+}
+
+/// A WhatsApp link needs the number with its country code. Most people here
+/// write 0803…, which WhatsApp cannot open, so that becomes 234803….
+export function whatsappUrl(number: string, text?: string) {
+  let digits = number.replace(/\D/g, "").replace(/^00/, "");
+  if (/^0\d{10}$/.test(digits)) digits = `234${digits.slice(1)}`;
+  else if (/^2340\d{10}$/.test(digits)) digits = `234${digits.slice(4)}`;
+  return `https://wa.me/${digits}${text ? `?text=${encodeURIComponent(text)}` : ""}`;
 }
 
 export const money = (price: number) =>

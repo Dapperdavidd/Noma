@@ -2,6 +2,7 @@ import { createContext, useContext, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { ArrowRight } from "lucide-react";
 import type { User } from "./api";
+import { usePageMeta } from "./meta";
 
 export const Auth = createContext<{
   user: User | null;
@@ -10,6 +11,10 @@ export const Auth = createContext<{
 }>({ user: null, loading: true, refresh: async () => {} });
 export function useAuth() {
   return useContext(Auth);
+}
+function PageTitle({ title }: { title: string }) {
+  usePageMeta({ title, noindex: true });
+  return null;
 }
 export function Protected({
   children,
@@ -30,6 +35,7 @@ export function Protected({
   if (!user)
     return (
       <main id="main" className="section empty">
+        <PageTitle title="Sign in to continue | NOMA" />
         <h1>Make yourself at home.</h1>
         <p>Sign in to access this part of NOMA.</p>
         <Link
@@ -43,6 +49,7 @@ export function Protected({
   if (agent && user.role === "user")
     return (
       <main id="main" className="section empty">
+        <PageTitle title="Your NOMA account | NOMA" />
         <h1>Your NOMA account</h1>
         <p>You’re signed in as a property seeker.</p>
         <Link className="button olive" to="/saved">

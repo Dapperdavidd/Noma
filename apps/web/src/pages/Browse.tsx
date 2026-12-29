@@ -11,23 +11,20 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import { api, type Property } from "../api";
-import { Header, Footer, Notice, SearchBar, PropertyCard } from "../components";
+import {
+  Header,
+  Footer,
+  MAP_KEYS,
+  Notice,
+  SearchBar,
+  PropertyCard,
+} from "../components";
 import { useFavorites } from "../favorites";
 import { useAuth } from "../auth";
 import { PropertyFilters } from "../filters";
 import { ResultsMap } from "../PropertyMap";
 import { currentPosition, type Coordinate, type MapRegion } from "../maps";
 import { usePageMeta } from "../meta";
-
-const MAP_KEYS = [
-  "north",
-  "south",
-  "east",
-  "west",
-  "near_latitude",
-  "near_longitude",
-  "radius_km",
-] as const;
 
 /// Save the search currently on screen, so its owner can be told when
 /// something new matches it.
@@ -339,7 +336,10 @@ export function Browse({ discover = false }: { discover?: boolean }) {
               <SlidersHorizontal size={16} />
               <select
                 aria-label="Sort properties"
-                value={params.get("sort") || (discover ? "featured" : "newest")}
+                value={
+                  params.get("sort") ||
+                  (nearby ? "distance" : discover ? "featured" : "newest")
+                }
                 onChange={(e) => {
                   const next = new URLSearchParams(params);
                   next.set("sort", e.target.value);
@@ -347,6 +347,7 @@ export function Browse({ discover = false }: { discover?: boolean }) {
                   setParams(next);
                 }}
               >
+                {nearby && <option value="distance">Nearest first</option>}
                 <option value="newest">Newest first</option>
                 <option value="featured">Featured and verified</option>
                 <option value="price_asc">Price: low to high</option>
@@ -355,18 +356,18 @@ export function Browse({ discover = false }: { discover?: boolean }) {
             </label>
           </div>
         </div>
-        {error && (
-          <Notice>
-            {error} Check that the API is running, then try again.
-          </Notice>
-        )}
-        {locationError && <Notice>{locationError}</Notice>}
-        {favorites.error && <Notice>{favorites.error}</Notice>}
+        {error && <Notice error>{error}</Notice>}
+        {locationError && <Notice error>{locationError}</Notice>}
+        {favorites.error && <Notice error>{favorites.error}</Notice>}
         {(areaSearch || nearby) && (
           <div className="map-area-notice">
             <span>
               {nearby
-                ? `Showing properties within ${radius} km of where you are, nearest first.`
+                ? `Showing properties within ${radius} km of where you are${
+                    (params.get("sort") || "distance") === "distance"
+                      ? ", nearest first"
+                      : ""
+                  }.`
                 : "Showing properties inside the map area you searched."}
             </span>
             {nearby && (

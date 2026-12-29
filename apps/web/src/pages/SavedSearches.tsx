@@ -3,6 +3,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { ArrowRight, BellOff, BellRing, Trash2 } from "lucide-react";
 import { api } from "../api";
 import { Notice } from "../components";
+import { usePageMeta } from "../meta";
 
 export type SavedSearch = {
   id: string;
@@ -32,7 +33,8 @@ function when(value: string | null) {
 }
 
 export function SavedSearches() {
-  const [items, setItems] = useState<SavedSearch[]>([]);
+  const [items, setItems] = useState<SavedSearch[] | null>(null);
+  usePageMeta({ title: "Saved searches | NOMA", noindex: true });
   const [emailEnabled, setEmailEnabled] = useState(true);
   const [limit, setLimit] = useState(25);
   const [error, setError] = useState("");
@@ -109,16 +111,18 @@ export function SavedSearches() {
         Alerts are off until you switch them on, and you can stop any of them at
         any time.
       </p>
-      {error && <Notice>{error}</Notice>}
+      {error && <Notice error>{error}</Notice>}
 
-      {items.length === 0 ? (
+      {!items ? (
+        !error && <div className="skeleton" />
+      ) : items.length === 0 ? (
         <div className="empty-state">
           <p>You have not saved a search yet.</p>
           <p className="fine-print">
             Search for what you are looking for, then press “Save this search”
             above the results.
           </p>
-          <Link className="button" to="/properties">
+          <Link className="button olive" to="/properties">
             Start searching <ArrowRight size={16} />
           </Link>
         </div>
@@ -231,6 +235,7 @@ export function SavedSearches() {
 export function UnsubscribeSavedSearch() {
   const [parameters] = useSearchParams();
   const token = parameters.get("token") || "";
+  usePageMeta({ title: "Stop search alerts | NOMA", noindex: true });
   const [state, setState] = useState<"ready" | "working" | "done">("ready");
   const [error, setError] = useState("");
 
@@ -272,7 +277,7 @@ export function UnsubscribeSavedSearch() {
             The search itself is still saved, so you can look at it whenever you
             want and switch alerts back on.
           </p>
-          <Link className="button" to="/saved-searches">
+          <Link className="button olive" to="/saved-searches">
             My saved searches <ArrowRight size={16} />
           </Link>
         </>
@@ -282,10 +287,10 @@ export function UnsubscribeSavedSearch() {
             Press the button to stop email alerts for this saved search. Nothing
             has changed yet.
           </p>
-          {error && <Notice>{error}</Notice>}
+          {error && <Notice error>{error}</Notice>}
           <button
             type="button"
-            className="button"
+            className="button olive"
             disabled={state === "working"}
             onClick={() => void stop()}
           >

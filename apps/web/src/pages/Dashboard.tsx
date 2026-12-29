@@ -15,7 +15,7 @@ import {
   CheckCircle2,
   Clock,
 } from "lucide-react";
-import { api, money, type Property } from "../api";
+import { api, label, money, whatsappUrl, type Property } from "../api";
 import { directionsUrl, currentPosition } from "../maps";
 import { usePageMeta } from "../meta";
 import { hero } from "../demo";
@@ -96,19 +96,18 @@ export function Dashboard() {
   });
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState("");
-  const requestedTab = params.get("tab");
-  const [tab, setTab] = useState(
-    ["properties", "inquiries", "inspections"].includes(requestedTab || "")
-      ? requestedTab!
-      : "properties",
-  );
+  const [loaded, setLoaded] = useState(false);
+  const requestedTab = params.get("tab") || "";
+  const tab = ["properties", "inquiries", "inspections"].includes(requestedTab)
+    ? requestedTab
+    : "properties";
   function selectTab(value: string) {
-    setTab(value);
     const next = new URLSearchParams(params);
     next.set("tab", value);
     setParams(next, { replace: true });
   }
   async function load() {
+    setError("");
     try {
       const [p, l, totals, visits] = await Promise.all([
         api<Page<Property>>("/dashboard/properties"),
@@ -122,6 +121,7 @@ export function Dashboard() {
       setLeadCursor(l.next_cursor);
       setSummary(totals);
       setInspections(visits);
+      setLoaded(true);
     } catch (e) {
       setError((e as Error).message);
     }
@@ -258,8 +258,10 @@ export function Dashboard() {
           Inspections
         </button>
       </div>
-      {error && <Notice>{error}</Notice>}
-      {tab === "properties" ? (
+      {error && <Notice error>{error}</Notice>}
+      {!loaded ? (
+        !error && <div className="skeleton" />
+      ) : tab === "properties" ? (
         items.length ? (
           <>
             <div className="management-list">
@@ -332,7 +334,9 @@ export function Dashboard() {
                       "expired",
                       ...(p.status === "suspended" ? ["suspended"] : []),
                     ].map((s) => (
-                      <option key={s}>{s}</option>
+                      <option key={s} value={s}>
+                        {label(s)}
+                      </option>
                     ))}
                   </select>
                 </article>
@@ -607,7 +611,6 @@ function LeadRow({
     }
   }
 
-  const whatsapp = lead.whatsapp?.replace(/\D/g, "");
   return (
     <article>
       <select
@@ -617,7 +620,9 @@ function LeadRow({
         onChange={(event) => void update(event.target.value)}
       >
         {["new", "contacted", "closed"].map((value) => (
-          <option key={value}>{value}</option>
+          <option key={value} value={value}>
+            {label(value)}
+          </option>
         ))}
       </select>
       <h3>{lead.name}</h3>
@@ -660,10 +665,10 @@ function LeadRow({
         <a className="text-link" href={`mailto:${lead.email}`}>
           Email <ArrowUpRight size={14} />
         </a>
-        {whatsapp && (
+        {lead.whatsapp && (
           <a
             className="text-link"
-            href={`https://wa.me/${whatsapp}`}
+            href={whatsappUrl(lead.whatsapp)}
             target="_blank"
             rel="noreferrer"
           >
@@ -682,7 +687,7 @@ function LeadRow({
         <ol className="lead-timeline">
           {(events || []).map((event) => (
             <li key={event.id}>
-              <strong>{event.status}</strong>
+              <strong>{label(event.status)}</strong>
               <span className="muted">
                 {" "}
                 {new Date(event.created_at).toLocaleString("en-NG", {

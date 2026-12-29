@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { ArrowLeft, ArrowRight, BadgeCheck, ShieldCheck } from "lucide-react";
 import { api } from "../api";
 import { Notice } from "../components";
+import { usePageMeta } from "../meta";
 
 type VerificationState = {
   property: {
@@ -26,6 +27,7 @@ type VerificationState = {
 
 export function PropertyVerification() {
   const { id } = useParams();
+  usePageMeta({ title: "Verify a listing | NOMA", noindex: true });
   const [state, setState] = useState<VerificationState | null>(null);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
@@ -74,8 +76,8 @@ export function PropertyVerification() {
           It does not replace an inspection or independent legal checks.
         </p>
       </div>
-      {error && <Notice>{error}</Notice>}
-      {message && <Notice>{message}</Notice>}
+      {error && <Notice error>{error}</Notice>}
+      {message && <Notice reveal>{message}</Notice>}
       {state && (
         <>
           <section className="verification-property-card">

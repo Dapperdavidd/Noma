@@ -11,10 +11,12 @@ import {
 import { api, type User } from "../api";
 import { useAuth } from "../auth";
 import { Notice } from "../components";
+import { usePageMeta } from "../meta";
 
 export function Account() {
   const { user, refresh } = useAuth();
   const navigate = useNavigate();
+  usePageMeta({ title: "Your account | NOMA", noindex: true });
   const [profileSaved, setProfileSaved] = useState(false);
   const [preferencesSaved, setPreferencesSaved] = useState(false);
   const [emailActivity, setEmailActivity] = useState(true);
@@ -35,6 +37,7 @@ export function Account() {
     setBusy("profile");
     setError("");
     setProfileSaved(false);
+    setPreferencesSaved(false);
     try {
       await api<User>("/account/profile", {
         method: "PUT",
@@ -83,6 +86,7 @@ export function Account() {
     e.preventDefault();
     setBusy("notifications");
     setError("");
+    setProfileSaved(false);
     setPreferencesSaved(false);
     try {
       await api("/notifications/preferences", {
@@ -148,10 +152,12 @@ export function Account() {
           Property dashboard <ArrowRight size={15} />
         </Link>
       </div>
-      {error && <Notice>{error}</Notice>}
-      {profileSaved && <Notice>Your account details have been updated.</Notice>}
+      {error && <Notice error>{error}</Notice>}
+      {profileSaved && (
+        <Notice reveal>Your account details have been updated.</Notice>
+      )}
       {preferencesSaved && (
-        <Notice>Your notification preferences have been updated.</Notice>
+        <Notice reveal>Your notification preferences have been updated.</Notice>
       )}
       {!user.is_verified && (
         <Notice>

@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { ArrowLeft, ArrowRight, BadgeCheck, ShieldCheck } from "lucide-react";
 import { api } from "../api";
 import { Notice } from "../components";
+import { usePageMeta } from "../meta";
 
 type Profile = {
   agency_name: string | null;
@@ -27,6 +28,7 @@ export function AgentProfile() {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  usePageMeta({ title: "Your agent profile | NOMA", noindex: true });
 
   async function load() {
     setProfile(await api<Profile>("/agent/profile"));
@@ -40,6 +42,7 @@ export function AgentProfile() {
     e.preventDefault();
     setBusy(true);
     setMessage("");
+    setError("");
     try {
       const data = Object.fromEntries(new FormData(e.currentTarget));
       const years = String(data.years_experience || "").trim();
@@ -68,6 +71,7 @@ export function AgentProfile() {
     e.preventDefault();
     setBusy(true);
     setMessage("");
+    setError("");
     try {
       await api("/agent/verification", {
         method: "POST",
@@ -97,8 +101,8 @@ export function AgentProfile() {
           home with.
         </p>
       </div>
-      {error && <Notice>{error}</Notice>}
-      {message && <Notice>{message}</Notice>}
+      {error && <Notice error>{error}</Notice>}
+      {message && <Notice reveal>{message}</Notice>}
       {profile && (
         <>
           <div
@@ -113,7 +117,7 @@ export function AgentProfile() {
               <strong>{statusCopy[profile.verification_status]}</strong>
               <span>
                 {profile.verification_status === "pending"
-                  ? "We will keep your current application unchanged while it is reviewed."
+                  ? "Your application is with the review team. Saving changes to your profile withdraws it."
                   : "Verification is reviewed by NOMA and is separate from customer ratings."}
               </span>
             </div>

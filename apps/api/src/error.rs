@@ -23,6 +23,11 @@ impl From<sqlx::Error> for ApiError {
             sqlx::Error::Database(d) if d.is_unique_violation() => {
                 Self(StatusCode::CONFLICT, "This record already exists")
             }
+            // Text Postgres cannot store, such as a null character. That is the
+            // request's fault, not the server's.
+            sqlx::Error::Database(d) if matches!(d.code().as_deref(), Some("22021" | "22P05")) => {
+                bad("That text contains characters that cannot be used")
+            }
             _ => Self(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Unable to complete request",
@@ -32,6 +37,16 @@ impl From<sqlx::Error> for ApiError {
 }
 pub fn bad(message: &'static str) -> ApiError {
     ApiError(StatusCode::BAD_REQUEST, message)
+}
+/// Say what already exists, in place of the generic unique-violation wording.
+/// Every other database error keeps its usual handling.
+pub fn conflict(message: &'static str) -> impl FnOnce(sqlx::Error) -> ApiError {
+    move |error| match &error {
+        sqlx::Error::Database(d) if d.is_unique_violation() => {
+            ApiError(StatusCode::CONFLICT, message)
+        }
+        _ => error.into(),
+    }
 }
 pub fn unauthorized() -> ApiError {
     ApiError(StatusCode::UNAUTHORIZED, "Please sign in")
