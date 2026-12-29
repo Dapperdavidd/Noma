@@ -408,6 +408,31 @@ test("each page has one main landmark, one first-level heading, and its own titl
   expect(problems).toEqual([]);
 });
 
+test("headings are not squeezed until their letters touch", async ({
+  page,
+}) => {
+  const squeezed: string[] = [];
+  for (const [name, path] of pages) {
+    await page.goto(path);
+    await rendered(page);
+    squeezed.push(
+      ...(await page.evaluate(
+        (where) =>
+          Array.from(document.querySelectorAll("h1, h2, h3"))
+            .filter((heading) => {
+              const style = getComputedStyle(heading);
+              const spacing = parseFloat(style.letterSpacing) || 0;
+              const size = parseFloat(style.fontSize);
+              return spacing < (size < 28 ? 0 : size * -0.03);
+            })
+            .map((heading) => `${where}: ${heading.textContent}`),
+        name,
+      )),
+    );
+  }
+  expect(squeezed).toEqual([]);
+});
+
 test("a form error is announced, not only coloured", async ({ page }) => {
   // Somebody who cannot see the red text has to be told what went wrong, so an
   // error has to reach a live region or be tied to its field.

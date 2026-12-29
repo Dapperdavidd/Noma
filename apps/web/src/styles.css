@@ -64,10 +64,12 @@ h1,
 h2 {
   font-family: Manrope, sans-serif;
   font-weight: 400;
-  letter-spacing: -1.7px;
   line-height: 1.2;
 }
 h1 {
+  /* Only large titles are tightened, and relative to their size: a fixed
+     amount that suits them runs the letters of a small heading together. */
+  letter-spacing: -0.02em;
   font-size: 48px;
 }
 h2 {
@@ -231,7 +233,7 @@ button {
 .hero h1 {
   font-size: 70px;
   line-height: 1.12;
-  letter-spacing: -2.5px;
+  letter-spacing: -0.02em;
   margin: 22px 0 24px;
   font-weight: 300;
 }
@@ -543,7 +545,6 @@ button {
 }
 .banner-title h2 {
   font-size: 29px;
-  letter-spacing: -1px;
   margin: 11px 0 18px;
 }
 .banner-title .text-link {
@@ -613,7 +614,7 @@ button {
 .city-card h3 {
   font-family: Manrope;
   font-size: 29px;
-  letter-spacing: -1px;
+  letter-spacing: -0.02em;
   margin: 0 0 5px;
 }
 .city-card p {
@@ -965,7 +966,6 @@ textarea {
 }
 .detail-columns h2 {
   font-size: 26px;
-  letter-spacing: -0.8px;
   margin-top: 30px;
 }
 .description {
@@ -1825,7 +1825,7 @@ textarea {
 
   .hero h1 {
     font-size: 52px;
-    letter-spacing: -2px;
+    letter-spacing: -0.02em;
     margin: 22px 0;
   }
   .hero-content > p {
@@ -1898,7 +1898,6 @@ textarea {
   }
   .section-heading h2 {
     font-size: 24px;
-    letter-spacing: -1px;
   }
   .section-heading .text-link {
     font-size: 0;
