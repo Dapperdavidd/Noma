@@ -2135,6 +2135,91 @@ test("console access needs a second factor and keeps levels apart", async () => 
   await administrator.client.dispose();
 });
 
+test("the overview leads with total users, inflow and outflow, for administrators only", async ({
+  page,
+  browser,
+}) => {
+  const administrator = await consoleOwner();
+  const customer = await account("user");
+  const before = (
+    await (await administrator.client.get(`${baseURL}/console/metrics`)).json()
+  ).metrics;
+  // Two payments of ₦7,500, one of them refunded, and one that never cleared.
+  for (const status of ["succeeded", "refunded", "failed"])
+    databaseCommand(
+      `INSERT INTO billing_purchases(id,user_id,product_id,provider_reference,amount_kobo,status)
+       VALUES(gen_random_uuid(),'${customer.user.id}','agent_pro_monthly','${crypto.randomUUID()}',750000,'${status}')`,
+    );
+  const { metrics } = await (
+    await administrator.client.get(`${baseURL}/console/metrics`)
+  ).json();
+  expect(metrics.gross_succeeded_kobo - before.gross_succeeded_kobo).toBe(
+    1500000,
+  );
+  expect(metrics.refunded_kobo - before.refunded_kobo).toBe(750000);
+  expect(metrics.net_recorded_kobo - before.net_recorded_kobo).toBe(750000);
+
+  const naira = (kobo: number) =>
+    new Intl.NumberFormat("en-NG", {
+      style: "currency",
+      currency: "NGN",
+      minimumFractionDigits: 2,
+    }).format(kobo / 100);
+  // The API answers on 127.0.0.1 and the pages on localhost.
+  const browserCookies = async (client: APIRequestContext) =>
+    (await client.storageState()).cookies.map((cookie) => ({
+      ...cookie,
+      domain: "localhost",
+    }));
+  await page.context().addCookies(await browserCookies(administrator.client));
+  await page.goto("/console");
+  const totals = page.getByRole("region", { name: "Totals" });
+  await expect(totals.getByText("Total users")).toBeVisible();
+  const card = (label: string) =>
+    totals.locator(".metric").filter({ hasText: label });
+  await expect(card("Total inflow").locator(".metric-value")).toHaveText(
+    naira(metrics.gross_succeeded_kobo),
+  );
+  await expect(card("Total outflow").locator(".metric-value")).toHaveText(
+    naira(metrics.refunded_kobo),
+  );
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(390);
+
+  // A level without payment access sees the user count and no money at all.
+  databaseCommand(
+    `UPDATE admin_members SET level='moderation' WHERE user_id='${administrator.user.id}'`,
+  );
+  const limited = (
+    await (await administrator.client.get(`${baseURL}/console/metrics`)).json()
+  ).metrics;
+  expect(limited).toHaveProperty("accounts_total");
+  expect(limited).not.toHaveProperty("gross_succeeded_kobo");
+  await page.reload();
+  await expect(totals.getByText("Total users")).toBeVisible();
+  await expect(totals.getByText("Total inflow")).toHaveCount(0);
+
+  // Everyone else gets "not found", from the page and from the API directly.
+  for (const cookies of [[], await browserCookies(customer.client)]) {
+    const context = await browser.newContext({
+      baseURL: "http://localhost:5174",
+    });
+    await context.addCookies(cookies);
+    const stranger = await context.newPage();
+    await stranger.goto("/console");
+    await expect(
+      stranger.getByText("The page you asked for does not exist."),
+    ).toBeVisible();
+    await expect(stranger.getByText("Total users")).toHaveCount(0);
+    expect(
+      (await context.request.get("/api/v1/console/metrics")).status(),
+    ).toBe(404);
+    await context.close();
+  }
+});
+
 test("the administrative record cannot be rewritten through the database", async () => {
   const administrator = await consoleOwner();
   const audit = await (

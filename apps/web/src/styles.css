@@ -3181,6 +3181,17 @@ form .amenity-picker input {
   color: var(--muted);
   line-height: 1.4;
 }
+.console-totals {
+  margin-bottom: 2rem;
+}
+.console-totals .metric {
+  align-content: start;
+  padding: 1.15rem 1.25rem;
+}
+.console-totals .metric-value {
+  font-size: 1.9rem;
+  overflow-wrap: anywhere;
+}
 .health-strip {
   padding: 1rem 1.15rem;
   margin-bottom: 2rem;

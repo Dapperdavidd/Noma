@@ -22,7 +22,6 @@ const METRIC_GROUPS: {
   {
     heading: "People",
     entries: [
-      ["accounts_total", "Accounts"],
       ["accounts_seekers", "Seekers"],
       ["accounts_agents", "Agents"],
       ["accounts_new_today", "New today"],
@@ -70,11 +69,78 @@ const METRIC_GROUPS: {
   },
 ];
 
-const MONEY_METRICS: [string, string][] = [
-  ["gross_succeeded_kobo", "Successful payments"],
-  ["refunded_kobo", "Refunded"],
-  ["net_recorded_kobo", "Net recorded"],
-];
+/// The figures an owner opens the console for, above everything else. Money is
+/// shown only to a level that may read payments; the server leaves it out of
+/// the response for everyone else.
+function Totals({
+  metrics,
+  finance,
+  paymentsOpen,
+}: {
+  metrics: Metrics;
+  finance: boolean;
+  paymentsOpen: boolean;
+}) {
+  const value = (key: string) => Number(metrics.metrics[key] ?? 0);
+  const count = (total: number, noun: string) =>
+    `${total.toLocaleString("en-NG")} ${noun}${total === 1 ? "" : "s"}`;
+  const users = value("accounts_total");
+  const seekers = value("accounts_seekers");
+  const agents = value("accounts_agents");
+  return (
+    <section className="console-totals" aria-label="Totals">
+      <div className="metric-grid">
+        <div className="metric">
+          <span className="metric-label">Total users</span>
+          <span className="metric-value">{users.toLocaleString("en-NG")}</span>
+          <span className="metric-note">
+            {count(seekers, "seeker")}, {count(agents, "agent")},{" "}
+            {count(users - seekers - agents, "administrator")}. Closed and
+            suspended accounts are not counted.
+          </span>
+        </div>
+        {finance && (
+          <>
+            <div className="metric">
+              <span className="metric-label">Total inflow</span>
+              <span className="metric-value">
+                {fromKobo(value("gross_succeeded_kobo"))}
+              </span>
+              <span className="metric-note">
+                Everything customers have paid NOMA, before refunds.
+              </span>
+            </div>
+            <div className="metric">
+              <span className="metric-label">Total outflow</span>
+              <span className="metric-value">
+                {fromKobo(value("refunded_kobo"))}
+              </span>
+              <span className="metric-note">
+                Refunds to customers. NOMA makes no other payouts.
+              </span>
+            </div>
+            <div className="metric">
+              <span className="metric-label">Net</span>
+              <span className="metric-value">
+                {fromKobo(value("net_recorded_kobo"))}
+              </span>
+              <span className="metric-note">
+                {metrics.notes.net_recorded_kobo}
+              </span>
+            </div>
+          </>
+        )}
+      </div>
+      {finance && (
+        <p className="fine-print">
+          {!paymentsOpen && "Payments are not switched on yet. "}
+          Rent, deposits and purchase money pass directly between people, so
+          they never appear here.
+        </p>
+      )}
+    </section>
+  );
+}
 
 export function Overview({ session }: { session: ConsoleSession }) {
   const [metrics, setMetrics] = useState<Metrics | null>(null);
@@ -112,6 +178,13 @@ export function Overview({ session }: { session: ConsoleSession }) {
         </button>
       </div>
       {error && <Notice>{error}</Notice>}
+      {metrics && health && (
+        <Totals
+          metrics={metrics}
+          finance={session.capabilities.view_finance}
+          paymentsOpen={health.payments_enabled}
+        />
+      )}
       {health && <HealthStrip health={health} />}
       {metrics &&
         METRIC_GROUPS.map((group) => (
@@ -132,29 +205,6 @@ export function Overview({ session }: { session: ConsoleSession }) {
             </div>
           </section>
         ))}
-      {session.capabilities.view_finance && metrics && (
-        <section className="console-metrics">
-          <h2>Payments</h2>
-          <div className="metric-grid">
-            {MONEY_METRICS.map(([key, label]) => (
-              <div className="metric" key={key}>
-                <span className="metric-value">
-                  {fromKobo(Number(value(key)))}
-                </span>
-                <span className="metric-label">{label}</span>
-                {metrics.notes[key] && (
-                  <span className="metric-note">{metrics.notes[key]}</span>
-                )}
-              </div>
-            ))}
-          </div>
-          <p className="fine-print">
-            These are NOMA's own records. Reconcile them against the payment
-            provider's transactions and settlements before treating them as
-            accounts.
-          </p>
-        </section>
-      )}
     </>
   );
 }
