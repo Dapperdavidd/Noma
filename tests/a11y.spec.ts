@@ -181,6 +181,7 @@ async function seedListing() {
       description:
         "A spacious home with plenty of natural light and a private courtyard.",
       listing_type: "sale",
+      title_document: "registered_deed",
       property_type: "house",
       price: 85000000,
       bedrooms: 4,
