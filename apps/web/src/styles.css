@@ -2917,6 +2917,38 @@ form .amenity-picker input {
   outline: 2px solid var(--olive);
   outline-offset: 3px;
 }
+.payment-warning {
+  margin: 16px 0;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-size: 14px;
+}
+.payment-warning.sale {
+  border-color: #a33a2a;
+  background: #fdf1ee;
+}
+.payment-warning h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: normal;
+}
+.payment-warning.sale h2 {
+  color: #8a2c1e;
+}
+.payment-warning svg {
+  flex-shrink: 0;
+}
+.payment-warning p {
+  margin: 0 0 8px;
+}
+.payment-warning a {
+  text-decoration: underline;
+}
 .move-in-cost {
   margin: 0.75rem 0;
   border: 1px solid var(--line);

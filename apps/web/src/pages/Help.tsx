@@ -180,6 +180,47 @@ const PAGES: {
           NOMA, and nobody from NOMA will ever ask you for a payment on a
           lister's behalf.
         </p>
+        <h2>Before you buy</h2>
+        <p>
+          <strong>
+            Do not pay for a property until you have been shown the original
+            title papers and they have been checked.
+          </strong>{" "}
+          The document named on a listing is what the lister says they hold.
+          NOMA has not checked it unless the listing says so.
+        </p>
+        <ul>
+          <li>
+            Use your own lawyer, not one the seller chose. Ask them to search
+            the state land registry and tell you the result before you pay.
+          </li>
+          <li>
+            Check that the registered owner is the person selling. If an agent
+            or relative is selling, ask for the owner's written authority.
+          </li>
+          <li>
+            Ask whether the land is mortgaged, in dispute, or marked for
+            government use, and whether the Governor's consent is needed.
+          </li>
+          <li>
+            Have a registered surveyor confirm that the survey plan matches the
+            land you were shown.
+          </li>
+          <li>
+            Pay by bank transfer to the owner's account, never in cash, and get
+            a signed receipt.
+          </li>
+        </ul>
+        <h2>Before you rent</h2>
+        <ul>
+          <li>See inside the property and meet the person letting it.</li>
+          <li>
+            Confirm they own it, or ask for the owner's written permission.
+          </li>
+          <li>
+            Get a signed tenancy agreement and a receipt for every payment.
+          </li>
+        </ul>
         <h2>Reporting something</h2>
         <p>
           Every listing has a report link. Use it for a suspected scam, a

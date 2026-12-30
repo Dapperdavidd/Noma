@@ -7,6 +7,7 @@ import { Notice } from "../components";
 import { useAuth } from "../auth";
 import { PinPicker } from "../PropertyMap";
 import type { Coordinate } from "../maps";
+import { TITLE_DOCUMENTS } from "../titles";
 
 /// Categories a person lives in. These may only publish an approximate pin,
 /// which the server also enforces.
@@ -208,6 +209,8 @@ export function ListingForm() {
       bathrooms: values.bathrooms ? Number(values.bathrooms) : null,
       size_sqm: values.size_sqm ? Number(values.size_sqm) : null,
       area_id: values.area_id || null,
+      title_document:
+        type === "sale" ? String(values.title_document || "") || null : null,
       rental_period: type === "sale" ? null : values.rental_period,
       latitude: pin?.latitude ?? null,
       longitude: pin?.longitude ?? null,
@@ -340,6 +343,28 @@ export function ListingForm() {
             </label>
           ) : (
             <input type="hidden" name="lister_relationship" value="owner" />
+          )}
+          {type === "sale" && (
+            <label>
+              Title document you can show a buyer
+              <select
+                name="title_document"
+                required
+                defaultValue={p?.title_document || ""}
+              >
+                <option value="">Select a document</option>
+                {Object.entries(TITLE_DOCUMENTS).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+              <span className="field-help">
+                Buyers will see this and be told to inspect the original before
+                paying. If you have none of these, do not list the property for
+                sale.
+              </span>
+            </label>
           )}
           <label>
             Description

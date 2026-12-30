@@ -32,6 +32,10 @@ async function account(role = "agent") {
 }
 const listing = (title: string, overrides: Record<string, unknown> = {}) => ({
   title,
+  // Only a sale declares title papers, and it cannot be published without them.
+  ...((overrides.listing_type ?? "sale") === "sale" && {
+    title_document: "certificate_of_occupancy",
+  }),
   description:
     "A spacious home with plenty of natural light and a private courtyard.",
   listing_type: "sale",
@@ -1941,6 +1945,66 @@ test("publishing requires something a seeker can act on", async () => {
   );
   expect(refused.status()).toBe(400);
   expect((await refused.json()).error).toContain("map");
+  await agent.client.dispose();
+});
+
+test("a sale names its title papers and warns the buyer", async ({ page }) => {
+  const agent = await account();
+  const title = `Titled ${crypto.randomUUID()}`;
+  const sale = await create(agent.client, title, { title_document: null });
+  const publish = () =>
+    agent.client.patch(`${baseURL}/properties/${sale.id}/status`, {
+      data: { status: "active" },
+    });
+  const refused = await publish();
+  expect(refused.status()).toBe(400);
+  expect((await refused.json()).error).toContain("title document");
+  const save = (overrides: Record<string, unknown>) =>
+    agent.client.put(`${baseURL}/properties/${sale.id}`, {
+      data: listing(title, overrides),
+    });
+  expect((await save({ title_document: "trust_me" })).status()).toBe(400);
+  expect((await save({ title_document: "unregistered_papers" })).ok()).toBe(
+    true,
+  );
+  expect((await publish()).status()).toBe(204);
+  // A public sale cannot quietly drop its declaration.
+  expect((await save({ title_document: null })).status()).toBe(400);
+
+  await page.goto(`/properties/${sale.slug}`);
+  const warning = page.getByRole("region", { name: "Before you pay" });
+  await expect(warning).toContainText(
+    "Do not pay until you have seen the deed",
+  );
+  await expect(warning).toContainText("Unregistered papers");
+  await expect(warning).toContainText("not a check by NOMA");
+
+  // Listings from before this rule say plainly that nothing was declared.
+  databaseCommand(
+    `UPDATE properties SET title_document=NULL WHERE id='${sale.id}'`,
+  );
+  await page.reload();
+  await expect(warning).toContainText("has not said which title document");
+
+  const rental = {
+    listing_type: "rent",
+    rental_period: "year",
+    title_document: "certificate_of_occupancy",
+  };
+  const mixed = await agent.client.post(`${baseURL}/properties`, {
+    data: listing("A rental with a title", rental),
+  });
+  expect(mixed.status()).toBe(400);
+  const rent = await create(agent.client, `Rental ${crypto.randomUUID()}`, {
+    ...rental,
+    title_document: undefined,
+  });
+  await agent.client.patch(`${baseURL}/properties/${rent.id}/status`, {
+    data: { status: "active" },
+  });
+  await page.goto(`/properties/${rent.slug}`);
+  await expect(warning).toContainText("signed agreement");
+  await expect(warning).not.toContainText("deed");
   await agent.client.dispose();
 });
 

@@ -41,6 +41,8 @@ export type Property = {
   listing_type: string;
   lister_relationship?: "owner" | "authorized_agent";
   property_type: string;
+  /// For a sale: the title papers the lister says they hold, unchecked.
+  title_document?: string | null;
   rental_period: string | null;
   bedrooms: number | null;
   bathrooms: number | null;

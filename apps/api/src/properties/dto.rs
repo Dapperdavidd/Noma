@@ -166,6 +166,17 @@ impl ListingImage {
 /// exposes the people inside it.
 pub const RESIDENTIAL_TYPES: [&str; 3] = ["apartment", "house", "duplex"];
 
+/// Papers a seller can say they hold. Anything short of these cannot be
+/// advertised for sale, because a buyer would have no title to check.
+pub const TITLE_DOCUMENTS: [&str; 6] = [
+    "certificate_of_occupancy",
+    "governors_consent",
+    "right_of_occupancy",
+    "registered_deed",
+    "excision_or_gazette",
+    "unregistered_papers",
+];
+
 pub const MAX_AMOUNT: i64 = 9_007_199_254_740_991;
 
 #[derive(Deserialize)]
@@ -176,6 +187,8 @@ pub struct Listing {
     #[serde(default = "default_lister_relationship")]
     pub lister_relationship: String,
     pub property_type: String,
+    /// Only for a sale: the title papers the lister says they hold.
+    pub title_document: Option<String>,
     pub price: i64,
     pub rental_period: Option<String>,
     /// Recurring and one-off amounts a tenant or buyer must also pay. Together
@@ -247,6 +260,11 @@ impl Listing {
                     .is_some_and(|v| ["day", "month", "year"].contains(&v)))
         {
             return Err(bad("Choose a rental period for rental listings"));
+        }
+        if self.title_document.as_deref().is_some_and(|document| {
+            self.listing_type != "sale" || !TITLE_DOCUMENTS.contains(&document)
+        }) {
+            return Err(bad("Choose a valid title document for a property on sale"));
         }
         if self.amenity_ids.len() > 30 {
             return Err(bad("Choose at most 30 amenities"));

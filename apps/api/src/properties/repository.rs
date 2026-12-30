@@ -544,15 +544,16 @@ pub async fn save(
             price,rental_period,service_charge,caution_deposit,agency_fee,legal_fee,other_fees,
             fees_note,available_from,bedrooms,bathrooms,size_sqm,state_id,city_id,area_id,address,
             latitude,longitude,public_latitude,public_longitude,location_precision,
-            coordinates_source,coordinates_updated_at)
+            coordinates_source,coordinates_updated_at,title_document)
          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,
                 $23,$24,$25,$26,$27,$28,$29,
                 CASE WHEN $25::numeric IS NULL THEN NULL ELSE 'lister_pin' END,
-                CASE WHEN $25::numeric IS NULL THEN NULL ELSE now() END)
+                CASE WHEN $25::numeric IS NULL THEN NULL ELSE now() END,$30)
          ON CONFLICT(id) DO UPDATE SET
             title=EXCLUDED.title,description=EXCLUDED.description,
             listing_type=EXCLUDED.listing_type,lister_relationship=EXCLUDED.lister_relationship,
             property_type=EXCLUDED.property_type,price=EXCLUDED.price,
+            title_document=EXCLUDED.title_document,
             rental_period=EXCLUDED.rental_period,service_charge=EXCLUDED.service_charge,
             caution_deposit=EXCLUDED.caution_deposit,agency_fee=EXCLUDED.agency_fee,
             legal_fee=EXCLUDED.legal_fee,other_fees=EXCLUDED.other_fees,
@@ -615,8 +616,19 @@ pub async fn save(
     .bind(published.map(|(latitude, _)| latitude))
     .bind(published.map(|(_, longitude)| longitude))
     .bind(&body.location_precision)
+    .bind(&body.title_document)
     .fetch_one(&mut *tx)
     .await?;
+    // A public sale always tells the buyer which title papers to ask for.
+    if body.listing_type == "sale" && body.title_document.is_none() {
+        let public: bool = sqlx::query_scalar("SELECT status='active' FROM properties WHERE id=$1")
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+        if public {
+            return Err(bad(TITLE_REQUIRED));
+        }
+    }
     // Changing the precision without touching the pin must still change what is
     // published, so the published pin is always recomputed from the precise pin
     // on record by the same code that owns the rule.
@@ -727,6 +739,9 @@ pub async fn save(
     }
     Ok(json!({"id":id,"slug":saved_slug}))
 }
+const TITLE_REQUIRED: &str =
+    "Edit the listing and say which title document you hold before offering it for sale";
+
 pub async fn transition(
     pool: &PgPool,
     user: &auth::User,
@@ -758,20 +773,24 @@ pub async fn transition(
     }
     // Publishing requires a listing somebody can actually act on.
     if body.status == "active" {
-        let ready: Option<(bool, bool)> = sqlx::query_as(
+        let ready: Option<(bool, bool, bool)> = sqlx::query_as(
             "SELECT public_latitude IS NOT NULL,
-                    EXISTS(SELECT 1 FROM property_images i WHERE i.property_id=$1)
+                    EXISTS(SELECT 1 FROM property_images i WHERE i.property_id=$1),
+                    listing_type<>'sale' OR title_document IS NOT NULL
              FROM properties WHERE id=$1",
         )
         .bind(id)
         .fetch_optional(&mut *tx)
         .await?;
-        let (mapped, has_photo) = ready.unwrap_or((false, false));
+        let (mapped, has_photo, has_title) = ready.unwrap_or((false, false, false));
         if !has_photo {
             return Err(bad("Add at least one photo before publishing"));
         }
         if !mapped {
             return Err(bad("Place the property on the map before publishing it"));
+        }
+        if !has_title {
+            return Err(bad(TITLE_REQUIRED));
         }
     }
     sqlx::query(
