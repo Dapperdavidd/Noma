@@ -52,8 +52,8 @@ export function Console() {
     void refresh();
   }, [loading, refresh, user?.id]);
 
-  if (loading || checking)
-    return <div className="console-boot">Checking access…</div>;
+  // Neutral wording: a stranger sees this too, before the not-found page.
+  if (loading || checking) return <div className="console-boot">Loading…</div>;
 
   if (hidden || !user) return <NotFound />;
   if (error)
