@@ -37,6 +37,7 @@ import { useFavorites } from "../favorites";
 import { LocationMap } from "../PropertyMap";
 import { directionsUrl } from "../maps";
 import { usePageMeta } from "../meta";
+import { TITLE_DOCUMENTS } from "../titles";
 
 export function Detail() {
   const { slug } = useParams();
@@ -288,6 +289,7 @@ export function Detail() {
                 </div>
                 <MoveInCost property={p} />
                 <Availability property={p} />
+                <PaymentWarning property={p} />
                 {p.is_verified && (
                   <p className="verified">
                     <ShieldCheck size={16} /> Property verified
@@ -458,12 +460,6 @@ export function Detail() {
                   >
                     Sign in to contact {lister} <ArrowRight size={16} />
                   </Link>
-                )}
-                {!own && (
-                  <p className="fine-print">
-                    Visit the property and verify ownership before making a
-                    payment.
-                  </p>
                 )}
                 {user && !own && (
                   <details className="report-property">
@@ -644,6 +640,57 @@ function MoveInCost({ property }: { property: Property }) {
 }
 
 /// When the place is free, and how recently that was confirmed.
+/// A sale carries far more risk than a tenancy, so it gets the stronger warning
+/// and names the papers. It stays even when the listing has a verified badge.
+function PaymentWarning({ property }: { property: Property }) {
+  if (property.listing_type !== "sale")
+    return (
+      <section className="payment-warning" aria-label="Before you pay">
+        <h2>Before you pay</h2>
+        <p>
+          See inside the property, confirm the person is the owner or has the
+          owner's permission, and get a signed agreement and a receipt.
+        </p>
+        <Link to="/help/safety">How to stay safe</Link>
+      </section>
+    );
+  const declared = property.title_document
+    ? TITLE_DOCUMENTS[property.title_document]
+    : null;
+  return (
+    <section className="payment-warning sale" aria-label="Before you pay">
+      <h2>
+        <AlertTriangle size={17} /> Do not pay until you have seen the deed
+      </h2>
+      <p>
+        {declared ? (
+          <>
+            The lister says they hold: <strong>{declared}</strong>. This is
+            their claim, not a check by NOMA.
+          </>
+        ) : (
+          <strong>
+            The lister has not said which title document they hold.
+          </strong>
+        )}
+      </p>
+      {property.title_document === "unregistered_papers" && (
+        <p>
+          <strong>
+            Unregistered papers are high risk. The land may have other claimants
+            that no registry search will show.
+          </strong>
+        </p>
+      )}
+      <p>
+        See the original papers, then have your own lawyer search the state land
+        registry before you pay anything, including a deposit.
+      </p>
+      <Link to="/help/safety">What to check before buying</Link>
+    </section>
+  );
+}
+
 function Availability({ property }: { property: Property }) {
   const confirmed = property.availability_confirmed_at
     ? new Date(property.availability_confirmed_at)
