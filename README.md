@@ -59,7 +59,7 @@ For a single-host deployment, set `DATABASE_URL`, `WEB_ORIGINS` (a comma-separat
 
 Before deploying, run `npm run preflight -- /absolute/path/to/production.env --strict`. The validator checks production URLs, database credentials and provider configuration without printing secret values. Follow [the launch runbook](docs/launch-runbook.md) for backup restoration, staged rollout, smoke checks, monitoring and rollback.
 
-For a no-domain private pilot, follow the [free Render and Neon deployment guide](docs/free-pilot.md). The included `render.yaml` provisions the single combined service. Free hosting is useful for evaluation but does not provide the uptime, database retention or recovery guarantees required for a public marketplace.
+For a no-domain private pilot, follow the [free Render deployment guide](docs/free-pilot.md). The included `render.yaml` provisions the single combined service and a free database, which expires after 30 days. Free hosting is useful for evaluation but does not provide the uptime, database retention or recovery guarantees required for a public marketplace.
 
 ## Media uploads
 
