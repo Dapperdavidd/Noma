@@ -1,6 +1,6 @@
 use crate::{
     auth,
-    error::{ApiError, bad},
+    error::{ApiError, bad, conflict},
 };
 use actix_web::{HttpRequest, HttpResponse, web};
 use serde::Deserialize;
@@ -53,7 +53,10 @@ pub async fn create(
     .bind(&body.category)
     .bind(body.details.trim())
     .execute(pool.get_ref())
-    .await?;
+    .await
+    .map_err(conflict(
+        "You have already reported this listing. The review team has your report",
+    ))?;
     Ok(HttpResponse::Created().finish())
 }
 

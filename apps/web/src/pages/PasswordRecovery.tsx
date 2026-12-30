@@ -4,6 +4,7 @@ import { ArrowRight, CheckCircle2 } from "lucide-react";
 import { api } from "../api";
 import { Header, Notice } from "../components";
 import { useAuth } from "../auth";
+import { usePageMeta } from "../meta";
 
 function AuthPage({ children }: { children: ReactNode }) {
   return (
@@ -17,6 +18,7 @@ function AuthPage({ children }: { children: ReactNode }) {
 }
 
 export function ForgotPassword() {
+  usePageMeta({ title: "Reset your password | NOMA", noindex: true });
   const [sent, setSent] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -54,7 +56,7 @@ export function ForgotPassword() {
             Email address
             <input name="email" type="email" autoComplete="email" required />
           </label>
-          {error && <Notice>{error}</Notice>}
+          {error && <Notice error>{error}</Notice>}
           <button className="button olive full" disabled={busy}>
             {busy ? "Sending…" : "Send reset link"} <ArrowRight size={17} />
           </button>
@@ -68,6 +70,7 @@ export function ForgotPassword() {
 }
 
 export function ResetPassword() {
+  usePageMeta({ title: "Choose a new password | NOMA", noindex: true });
   const [params] = useSearchParams();
   const token = params.get("token") || "";
   const [complete, setComplete] = useState(false);
@@ -117,10 +120,16 @@ export function ResetPassword() {
               placeholder="At least 12 characters"
             />
           </label>
-          {error && <Notice>{error}</Notice>}
+          {error && <Notice error>{error}</Notice>}
           <button className="button olive full" disabled={busy || !token}>
             {busy ? "Updating…" : "Update password"}
           </button>
+          {(error || !token) && (
+            <p className="auth-switch">
+              Links last one hour and work once.{" "}
+              <Link to="/forgot-password">Send a new reset link</Link>
+            </p>
+          )}
         </form>
       )}
     </AuthPage>
@@ -128,7 +137,8 @@ export function ResetPassword() {
 }
 
 export function VerifyEmail() {
-  const { refresh } = useAuth();
+  usePageMeta({ title: "Confirm your email | NOMA", noindex: true });
+  const { user, refresh } = useAuth();
   const [params] = useSearchParams();
   const token = params.get("token") || "";
   const [state, setState] = useState<"working" | "complete" | "error">(
@@ -173,7 +183,17 @@ export function VerifyEmail() {
           </Link>
         </>
       ) : state === "error" ? (
-        <Notice>{message}</Notice>
+        <>
+          <Notice error>{message}</Notice>
+          <p className="muted">
+            {user?.is_verified
+              ? "Your email is already confirmed, so there is nothing left to do."
+              : "Links stop working after a while, and each one works once. You can send yourself a new one from your account."}
+          </p>
+          <Link className="button olive" to="/account">
+            Open your account <ArrowRight size={17} />
+          </Link>
+        </>
       ) : (
         <p className="muted">This will only take a moment.</p>
       )}

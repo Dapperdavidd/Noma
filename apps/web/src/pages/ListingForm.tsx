@@ -1,9 +1,17 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { ArrowRight, ArrowLeft, X } from "lucide-react";
-import { api, asNumber, money, type Property, type Location } from "../api";
+import {
+  api,
+  asNumber,
+  label as capitalised,
+  money,
+  type Property,
+  type Location,
+} from "../api";
 import { uploadPhoto, uploadVideo, type ManagedUpload } from "../uploads";
 import { Notice } from "../components";
+import { usePageMeta } from "../meta";
 import { useAuth } from "../auth";
 import { PinPicker } from "../PropertyMap";
 import type { Coordinate } from "../maps";
@@ -27,6 +35,10 @@ const FEE_FIELDS = [
 export function ListingForm() {
   const { user } = useAuth();
   const { slug } = useParams();
+  usePageMeta({
+    title: `${slug ? "Edit your listing" : "New listing"} | NOMA`,
+    noindex: true,
+  });
   const [amenities, setAmenities] = useState<{ id: string; name: string }[]>(
     [],
   );
@@ -316,7 +328,9 @@ export function ListingForm() {
                   "commercial",
                   "office",
                 ].map((s) => (
-                  <option key={s}>{s}</option>
+                  <option key={s} value={s}>
+                    {capitalised(s)}
+                  </option>
                 ))}
               </select>
             </label>
@@ -374,7 +388,10 @@ export function ListingForm() {
                 Rental period
                 <select
                   name="rental_period"
-                  defaultValue={p?.rental_period || "year"}
+                  key={type}
+                  defaultValue={
+                    p?.rental_period || (type === "short_let" ? "day" : "year")
+                  }
                 >
                   <option value="year">Per year</option>
                   <option value="month">Per month</option>
@@ -388,20 +405,25 @@ export function ListingForm() {
               ["bedrooms", "Bedrooms"],
               ["bathrooms", "Bathrooms"],
               ["size_sqm", "Size (sqm)"],
-            ].map(([name, label]) => (
-              <label key={name}>
-                {label}
-                <input
-                  name={name}
-                  type="number"
-                  min={name === "size_sqm" ? 1 : 0}
-                  max={name === "size_sqm" ? 10000000 : 100}
-                  defaultValue={
-                    p?.[name as "bedrooms" | "bathrooms" | "size_sqm"] ?? ""
-                  }
-                />
-              </label>
-            ))}
+            ]
+              // Land has no rooms to count.
+              .filter(
+                ([name]) => name === "size_sqm" || propertyType !== "land",
+              )
+              .map(([name, label]) => (
+                <label key={name}>
+                  {label}
+                  <input
+                    name={name}
+                    type="number"
+                    min={name === "size_sqm" ? 1 : 0}
+                    max={name === "size_sqm" ? 10000000 : 100}
+                    defaultValue={
+                      p?.[name as "bedrooms" | "bathrooms" | "size_sqm"] ?? ""
+                    }
+                  />
+                </label>
+              ))}
           </div>
         </section>
         <section>
@@ -578,7 +600,7 @@ export function ListingForm() {
             <span>JPEG, PNG, WebP or AVIF · Up to 10 MB each</span>
           </label>
           <label>
-            Property image URLs
+            Photo links, one per line
             <textarea
               name="images"
               rows={5}
@@ -615,7 +637,8 @@ export function ListingForm() {
             </div>
           )}
           <p className="fine-print">
-            You can also paste existing image links, one per line.
+            Uploaded photos are added here for you. You can also paste links to
+            photos that are already online.
           </p>
           <h2>Property videos</h2>
           <p className="muted">
@@ -633,7 +656,7 @@ export function ListingForm() {
             <span>MP4, WebM or MOV · Up to 100 MB each</span>
           </label>
           <label>
-            Video or YouTube URLs
+            Video or YouTube links, one per line
             <textarea
               name="videos"
               rows={4}
@@ -690,7 +713,7 @@ export function ListingForm() {
             ))}
           </div>
         </section>
-        {error && <Notice>{error}</Notice>}
+        {error && <Notice error>{error}</Notice>}
         <div className="form-actions">
           <Link className="button outline" to="/dashboard">
             Cancel

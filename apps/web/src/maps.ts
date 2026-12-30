@@ -17,6 +17,10 @@ import type {
   Marker,
   StyleSpecification,
 } from "maplibre-gl";
+// The renderer finds its worker beside its own file, which the production build
+// moves, so the built address is handed to it. Without this maps work in
+// development and stay blank on the real site.
+import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 
 export type Coordinate = { latitude: number; longitude: number };
 
@@ -79,6 +83,7 @@ export function mapsReady(): Promise<MapsRuntime | null> {
       // its style sheet are a separate chunk.
       const maplibre = await import("maplibre-gl");
       await import("maplibre-gl/dist/maplibre-gl.css");
+      maplibre.setWorkerUrl(workerUrl);
       runtime = {
         maplibre,
         styleUrl: body.style_url,

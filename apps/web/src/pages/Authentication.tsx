@@ -15,7 +15,11 @@ export function Authentication() {
   const navigate = useNavigate();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const role = params.get("role") === "agent" ? "agent" : "user";
+  // Held here rather than read from the form on submit, because the Google
+  // button creates an account too and has to use the same choice.
+  const [role, setRole] = useState<"user" | "agent">(
+    params.get("role") === "agent" ? "agent" : "user",
+  );
   const requested = params.get("next");
   const next =
     requested?.startsWith("/") && !requested.startsWith("//")
@@ -125,13 +129,19 @@ export function Authentication() {
             {isJoin && (
               <label>
                 I’m here to
-                <select name="role" defaultValue={role}>
+                <select
+                  name="role"
+                  value={role}
+                  onChange={(event) =>
+                    setRole(event.target.value === "agent" ? "agent" : "user")
+                  }
+                >
                   <option value="user">Find a home</option>
                   <option value="agent">List and manage properties</option>
                 </select>
               </label>
             )}
-            {error && <Notice>{error}</Notice>}
+            {error && <Notice error>{error}</Notice>}
             <button disabled={busy} className="button olive full">
               {busy ? "One moment…" : isJoin ? "Create account" : "Sign in"}
               <ArrowRight size={18} />

@@ -7,8 +7,9 @@ import {
   CalendarCheck,
   Star,
 } from "lucide-react";
-import { api } from "../api";
+import { api, ApiError } from "../api";
 import { Footer, Header, Notice } from "../components";
+import { usePageMeta } from "../meta";
 
 type AgentReview = {
   id: string;
@@ -60,10 +61,22 @@ export function PublicAgentProfile() {
   const { id } = useParams();
   const [profile, setProfile] = useState<PublicProfile | null>(null);
   const [error, setError] = useState("");
+  const [missing, setMissing] = useState(false);
+  usePageMeta({
+    title: profile
+      ? `${profile.first_name} ${profile.last_name} | NOMA`
+      : "Agent profile | NOMA",
+  });
   useEffect(() => {
+    setProfile(null);
+    setError("");
+    setMissing(false);
     api<PublicProfile>(`/agents/${id}`)
       .then(setProfile)
-      .catch((e) => setError(e.message));
+      .catch((e: ApiError) =>
+        // A mistyped address is refused as malformed rather than not found.
+        [400, 404].includes(e.status) ? setMissing(true) : setError(e.message),
+      );
   }, [id]);
   return (
     <>
@@ -72,7 +85,16 @@ export function PublicAgentProfile() {
         <Link className="text-link" to="/discover">
           <ArrowLeft size={15} /> Back to discover
         </Link>
-        {error && <Notice>{error}</Notice>}
+        {error && <Notice error>{error}</Notice>}
+        {missing && (
+          <div className="empty">
+            <h1>This agent isn’t here.</h1>
+            <p>The link may be wrong, or the agent may have left NOMA.</p>
+            <Link className="button olive" to="/discover">
+              Discover properties
+            </Link>
+          </div>
+        )}
         {profile ? (
           <>
             <section className="agent-hero-card">
@@ -103,7 +125,8 @@ export function PublicAgentProfile() {
                   )}
                   <span>
                     <Stars value={profile.rating} /> {profile.rating || "New"} (
-                    {profile.review_count} reviews)
+                    {profile.review_count}{" "}
+                    {profile.review_count === 1 ? "review" : "reviews"})
                   </span>
                 </div>
               </div>
@@ -220,7 +243,7 @@ export function PublicAgentProfile() {
               )}
             </section>
           </>
-        ) : !error ? (
+        ) : !error && !missing ? (
           <div className="skeleton" />
         ) : null}
       </main>

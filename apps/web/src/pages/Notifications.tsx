@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { Bell, CheckCheck } from "lucide-react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
-import { Notice } from "../components";
+import { NOTIFICATIONS_READ, Notice } from "../components";
+import { usePageMeta } from "../meta";
 
 type Notification = {
   id: string;
@@ -18,19 +19,23 @@ type Feed = { data: Notification[]; unread: number };
 
 export function Notifications() {
   const [feed, setFeed] = useState<Feed>({ data: [], unread: 0 });
+  const [loaded, setLoaded] = useState(false);
+  usePageMeta({ title: "Notifications | NOMA", noindex: true });
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     api<Feed>("/notifications")
       .then(setFeed)
-      .catch((e) => setError(e.message));
+      .catch((e) => setError(e.message))
+      .finally(() => setLoaded(true));
   }, []);
 
   async function read(notification: Notification) {
     if (notification.read_at) return;
     try {
       await api(`/notifications/${notification.id}/read`, { method: "PATCH" });
+      window.dispatchEvent(new Event(NOTIFICATIONS_READ));
       setFeed((current) => ({
         unread: Math.max(0, current.unread - 1),
         data: current.data.map((item) =>
@@ -48,6 +53,7 @@ export function Notifications() {
     setBusy(true);
     try {
       await api("/notifications/read-all", { method: "POST" });
+      window.dispatchEvent(new Event(NOTIFICATIONS_READ));
       const now = new Date().toISOString();
       setFeed((current) => ({
         unread: 0,
@@ -80,7 +86,7 @@ export function Notifications() {
           </button>
         )}
       </div>
-      {error && <Notice>{error}</Notice>}
+      {error && <Notice error>{error}</Notice>}
       {feed.data.length ? (
         <div className="notification-list">
           {feed.data.map((notification) => (
@@ -107,7 +113,9 @@ export function Notifications() {
             </Link>
           ))}
         </div>
-      ) : (
+      ) : !loaded ? (
+        <div className="skeleton" />
+      ) : error ? null : (
         <div className="empty">
           <Bell size={40} />
           <h2>Everything is quiet.</h2>

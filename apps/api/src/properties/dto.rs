@@ -347,7 +347,16 @@ impl Listing {
     pub fn pin(&self) -> Result<Option<crate::maps::Pin>, ApiError> {
         match (self.latitude, self.longitude) {
             (Some(latitude), Some(longitude)) => {
-                Ok(Some(crate::maps::Pin::new(latitude, longitude)?))
+                let pin = crate::maps::Pin::new(latitude, longitude)?;
+                // A box around Nigeria. It catches a lister pressing "use my
+                // location" abroad, or typing the two numbers the wrong way
+                // round, before the listing lands in another country.
+                if !(4.0..=14.0).contains(&latitude) || !(2.5..=15.0).contains(&longitude) {
+                    return Err(bad(
+                        "The map pin is outside Nigeria. Move it to where the property is",
+                    ));
+                }
+                Ok(Some(pin))
             }
             _ => Ok(None),
         }

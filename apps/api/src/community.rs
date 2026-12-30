@@ -251,31 +251,35 @@ pub struct LeadStatus {
 
 const LEAD_CHANNELS: [&str; 5] = ["on_platform", "whatsapp", "telegram", "phone", "instagram"];
 
-/// The recorded history of one inquiry, for the lister who received it.
+/// The recorded history of one inquiry.
+///
+/// Both people can read it, but the lister's notes and the channel they recorded
+/// are private to the lister, so the person who inquired gets the dates and
+/// statuses alone.
 pub async fn lead_timeline(
     req: HttpRequest,
     pool: web::Data<PgPool>,
     id: web::Path<Uuid>,
 ) -> Result<HttpResponse, ApiError> {
     let user = auth::current(&req, &pool).await?;
-    let visible: bool = sqlx::query_scalar(
-        "SELECT EXISTS(
-            SELECT 1 FROM inquiries i JOIN properties p ON p.id=i.property_id
-            WHERE i.id=$1 AND (p.agent_id=$2 OR i.user_id=$2))",
+    let lister: Option<bool> = sqlx::query_scalar(
+        "SELECT p.agent_id=$2 FROM inquiries i JOIN properties p ON p.id=i.property_id
+         WHERE i.id=$1 AND (p.agent_id=$2 OR i.user_id=$2)",
     )
     .bind(*id)
     .bind(user.id)
-    .fetch_one(pool.get_ref())
+    .fetch_optional(pool.get_ref())
     .await?;
-    if !visible {
+    let Some(lister) = lister else {
         return Err(ApiError(
             actix_web::http::StatusCode::NOT_FOUND,
             "Inquiry not found",
         ));
-    }
+    };
     let data: Vec<Value> = sqlx::query_scalar(
         "SELECT jsonb_build_object(
-            'id',e.id,'status',e.status,'channel',e.channel,'note',e.note,
+            'id',e.id,'status',e.status,'channel',CASE WHEN $2 THEN e.channel END,
+            'note',CASE WHEN $2 THEN e.note END,
             'created_at',e.created_at,
             'actor',(SELECT u.first_name || ' ' || u.last_name FROM users u WHERE u.id=e.actor_id)
          )
@@ -283,6 +287,7 @@ pub async fn lead_timeline(
          ORDER BY e.created_at,e.id",
     )
     .bind(*id)
+    .bind(lister)
     .fetch_all(pool.get_ref())
     .await?;
     Ok(HttpResponse::Ok().json(json!({
@@ -318,7 +323,12 @@ pub async fn lead_status(
         return Err(bad("Keep the note under 2,000 characters"));
     }
     let mut tx = pool.begin().await?;
-    let updated: Option<(Uuid, String)> = sqlx::query_as(
+    let previous: Option<String> =
+        sqlx::query_scalar("SELECT status FROM inquiries WHERE id=$1 FOR UPDATE")
+            .bind(*id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let updated: Option<(Uuid, String, String)> = sqlx::query_as(
         "UPDATE inquiries i
          SET status=$1,
              channel=COALESCE($4,i.channel),
@@ -326,7 +336,7 @@ pub async fn lead_status(
              updated_at=now()
          FROM properties p
          WHERE i.property_id=p.id AND i.id=$2 AND p.agent_id=$3
-         RETURNING i.user_id,p.title",
+         RETURNING i.user_id,p.title,p.slug",
     )
     .bind(&body.status)
     .bind(*id)
@@ -335,7 +345,7 @@ pub async fn lead_status(
     .bind(note)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((recipient, property)) = updated else {
+    let Some((recipient, property, slug)) = updated else {
         return Err(ApiError(
             actix_web::http::StatusCode::NOT_FOUND,
             "Inquiry not found",
@@ -353,28 +363,40 @@ pub async fn lead_status(
     .bind(note)
     .execute(&mut *tx)
     .await?;
-    sqlx::query(
-        "INSERT INTO notifications(id,user_id,kind,title,body,href)
-         VALUES($1,$2,'inquiry_updated','Inquiry updated',$3,'/dashboard?tab=inquiries')",
-    )
-    .bind(Uuid::new_v4())
-    .bind(recipient)
-    .bind(format!(
-        "Your inquiry about {property} is now {}",
-        body.status
-    ))
-    .execute(&mut *tx)
-    .await?;
+    // The person who inquired hears about a real change only. Saving a private
+    // note, or putting an inquiry back to new, is the lister's own bookkeeping.
+    let news = match body.status.as_str() {
+        _ if previous.as_deref() == Some(body.status.as_str()) => None,
+        "contacted" => Some(format!(
+            "The lister marked your inquiry about {property} as contacted."
+        )),
+        "closed" => Some(format!("The lister closed your inquiry about {property}.")),
+        _ => None,
+    };
+    let href = format!("/properties/{slug}");
+    if let Some(news) = &news {
+        sqlx::query(
+            "INSERT INTO notifications(id,user_id,kind,title,body,href)
+             VALUES($1,$2,'inquiry_updated','Inquiry updated',$3,$4)",
+        )
+        .bind(Uuid::new_v4())
+        .bind(recipient)
+        .bind(news)
+        .bind(&href)
+        .execute(&mut *tx)
+        .await?;
+    }
     tx.commit().await?;
-    if email.configured()
+    if let Some(news) = news
+        && email.configured()
         && let Some(address) = notifications::activity_email(&pool, recipient).await?
         && let Err(error) = email
             .activity(
                 &address,
                 "Your NOMA inquiry was updated",
                 "Inquiry status updated",
-                &format!("Your inquiry about {property} is now {}.", body.status),
-                "/dashboard?tab=inquiries",
+                &news,
+                &href,
             )
             .await
     {

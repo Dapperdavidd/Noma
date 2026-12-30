@@ -1,5 +1,17 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { Link, NavLink, useNavigate, useSearchParams } from "react-router-dom";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
+import {
+  Link,
+  NavLink,
+  useLocation,
+  useNavigate,
+  useSearchParams,
+} from "react-router-dom";
 import {
   ArrowRight,
   Search,
@@ -15,31 +27,75 @@ import {
   Video,
   Bell,
 } from "lucide-react";
-import { api, asNumber, money, type Property } from "./api";
+import { api, asNumber, money, propertyFacts, type Property } from "./api";
 import { hero } from "./demo";
 import { useAuth } from "./auth";
+import { continueAsGuest, isGuest } from "./guest";
 
-export function Notice({ children }: { children: ReactNode }) {
+export function Notice({
+  children,
+  error = false,
+  reveal = error,
+}: {
+  children: ReactNode;
+  error?: boolean;
+  /// Bring the notice into view when it appears, for a page where the button
+  /// that caused it can be a long way down. Only for plain text, because the
+  /// effect runs whenever the content changes.
+  reveal?: boolean;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!reveal || !box.current) return;
+    const { top, bottom } = box.current.getBoundingClientRect();
+    if (top < 0 || bottom > window.innerHeight)
+      box.current.scrollIntoView({ block: "center" });
+  }, [reveal, children]);
   return (
-    <div className="notice" role="status">
+    <div
+      ref={box}
+      className={error ? "notice error" : "notice"}
+      role={error ? "alert" : "status"}
+    >
       {children}
     </div>
   );
 }
+export const NOTIFICATIONS_READ = "noma:notifications-read";
+
 export function Header({ overlay = false }: { overlay?: boolean }) {
   const { user, refresh } = useAuth();
   const [open, setOpen] = useState(false);
   const [unread, setUnread] = useState(0);
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   useEffect(() => {
     if (!user) {
       setUnread(0);
       return;
     }
-    api<{ unread: number }>("/notifications/unread")
-      .then((value) => setUnread(value.unread))
-      .catch(() => setUnread(0));
-  }, [user]);
+    const count = () =>
+      api<{ unread: number }>("/notifications/unread")
+        .then((value) => setUnread(value.unread))
+        .catch(() => setUnread(0));
+    void count();
+    // The notifications page announces when something has been read.
+    window.addEventListener(NOTIFICATIONS_READ, count);
+    return () => window.removeEventListener(NOTIFICATIONS_READ, count);
+  }, [user, pathname]);
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("keydown", close);
+    return () => document.removeEventListener("keydown", close);
+  }, [open]);
+  async function signOut() {
+    await api("/auth/logout", { method: "POST" });
+    await refresh();
+    navigate("/");
+  }
   return (
     <>
       {/* The first thing a keyboard or screen-reader user reaches on every
@@ -61,11 +117,43 @@ export function Header({ overlay = false }: { overlay?: boolean }) {
           {open ? <X /> : <Menu />}
         </button>
         <nav className={open ? "open" : ""} onClick={() => setOpen(false)}>
-          <NavLink to="/discover">Discover</NavLink>
-          <NavLink to="/properties?listing_type=rent">Rent</NavLink>
-          {user && <NavLink to="/dashboard/new">List property</NavLink>}
+          {/* The landing page never opens straight onto listings for somebody
+              who has not signed in: they choose to look around first. */}
+          {user || (isGuest() && !overlay) ? (
+            <>
+              <NavLink to="/discover">Discover</NavLink>
+              <NavLink to="/properties?listing_type=rent">Rent</NavLink>
+            </>
+          ) : (
+            <>
+              <Link to="/discover" onClick={continueAsGuest}>
+                Browse as a guest
+              </Link>
+              <NavLink to="/help">Help centre</NavLink>
+            </>
+          )}
+          {user && (
+            <>
+              <NavLink to="/dashboard/new">List property</NavLink>
+              <NavLink to="/dashboard" end>
+                Dashboard
+              </NavLink>
+              {/* On a phone the icons beside the menu do not fit, so these are
+                  the only way to reach them. */}
+              <div className="nav-account">
+                <NavLink to="/saved">Saved homes</NavLink>
+                <NavLink to="/notifications">
+                  Notifications{unread > 0 && ` (${unread})`}
+                </NavLink>
+                <NavLink to="/account">Your account</NavLink>
+                <button type="button" onClick={() => void signOut()}>
+                  Sign out
+                </button>
+              </div>
+            </>
+          )}
         </nav>
-        <div className="header-actions">
+        <div className={`header-actions ${user ? "signed-in" : ""}`}>
           {user ? (
             <>
               <Link
@@ -93,11 +181,7 @@ export function Header({ overlay = false }: { overlay?: boolean }) {
               <button
                 className="icon-button"
                 aria-label="Sign out"
-                onClick={async () => {
-                  await api("/auth/logout", { method: "POST" });
-                  await refresh();
-                  navigate("/");
-                }}
+                onClick={() => void signOut()}
               >
                 <LogOut size={17} />
               </button>
@@ -126,8 +210,16 @@ export function Footer() {
         </p>
       </div>
       <div className="footer-links">
-        <Link to="/discover">Discover properties</Link>
-        <Link to="/properties?listing_type=rent">Find a rental</Link>
+        {user || isGuest() ? (
+          <>
+            <Link to="/discover">Discover properties</Link>
+            <Link to="/properties?listing_type=rent">Find a rental</Link>
+          </>
+        ) : (
+          <Link to="/discover" onClick={continueAsGuest}>
+            Browse as a guest
+          </Link>
+        )}
         {user && <Link to="/dashboard/new">List your property</Link>}
         {user && <Link to="/saved-searches">Saved searches</Link>}
         {user && <Link to="/account">Your profile</Link>}
@@ -151,28 +243,61 @@ export function Footer() {
     </footer>
   );
 }
-export function SearchBar({ initial = false }: { initial?: boolean }) {
+/// The part of a search that describes an area on the map.
+export const MAP_KEYS = [
+  "north",
+  "south",
+  "east",
+  "west",
+  "near_latitude",
+  "near_longitude",
+  "radius_km",
+] as const;
+
+/// The usual choices, plus the current one when it was set somewhere else, so
+/// the box never claims "any" while a limit applies.
+function choices(usual: number[], current: string) {
+  const value = Number(current);
+  return current && Number.isFinite(value) && !usual.includes(value)
+    ? [...usual, value].sort((a, b) => a - b)
+    : usual;
+}
+
+export function SearchBar() {
   const [params] = useSearchParams();
   const selected = params.get("listing_type");
-  const [type, setType] = useState(
-    selected === "sale" || selected === "short_let" ? selected : "rent",
-  );
+  const type =
+    selected === "sale" || selected === "rent" || selected === "short_let"
+      ? selected
+      : "";
+  const maxPrice = params.get("max_price") || "";
+  const minBedrooms = params.get("min_bedrooms") || "";
   const navigate = useNavigate();
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const data = new FormData(e.currentTarget);
-    const query = new URLSearchParams({ listing_type: type });
-    for (const [key, value] of data)
-      if (String(value)) query.set(key, String(value));
+    // Start from the current search, so the filters and order chosen elsewhere
+    // on the page are not silently dropped.
+    const query = new URLSearchParams(params);
+    query.delete("cursor");
+    const words = String(data.get("q") || "").trim();
+    if (words !== (params.get("q") || "")) {
+      // A new place is not limited to the map area of the last one.
+      for (const key of MAP_KEYS) query.delete(key);
+      if (query.get("sort") === "distance") query.delete("sort");
+    }
+    for (const [key, value] of data) {
+      const text = String(value).trim();
+      if (text) query.set(key, text);
+      else query.delete(key);
+    }
     navigate(`/properties?${query}`);
   }
   return (
-    <form
-      onSubmit={submit}
-      className={initial ? "search-wrap" : "search-wrap compact"}
-    >
+    <form onSubmit={submit} className="search-wrap compact">
       <div className="search-tabs">
         {[
+          ["", "All"],
           ["sale", "Buy"],
           ["rent", "Rent"],
           ["short_let", "Short let"],
@@ -183,13 +308,11 @@ export function SearchBar({ initial = false }: { initial?: boolean }) {
             aria-pressed={type === value}
             key={value}
             onClick={() => {
-              setType(value);
-              if (!initial) {
-                const next = new URLSearchParams(params);
-                next.set("listing_type", value);
-                next.delete("cursor");
-                navigate(`/properties?${next}`);
-              }
+              const next = new URLSearchParams(params);
+              if (value) next.set("listing_type", value);
+              else next.delete("listing_type");
+              next.delete("cursor");
+              navigate(`/properties?${next}`);
             }}
           >
             {label}
@@ -212,7 +335,7 @@ export function SearchBar({ initial = false }: { initial?: boolean }) {
             name="property_type"
             defaultValue={params.get("property_type") || ""}
           >
-            <option value="">Any type</option>
+            <option value="">Any</option>
             {[
               "apartment",
               "house",
@@ -229,25 +352,26 @@ export function SearchBar({ initial = false }: { initial?: boolean }) {
         </label>
         <label>
           <span>Max. price</span>
-          <select name="max_price" defaultValue={params.get("max_price") || ""}>
-            <option value="">Any price</option>
-            {[2000000, 5000000, 10000000, 50000000, 100000000, 250000000].map(
-              (p) => (
-                <option value={p} key={p}>
-                  {money(p)}
-                </option>
-              ),
-            )}
+          <select name="max_price" defaultValue={maxPrice}>
+            <option value="">Any</option>
+            {choices(
+              [
+                2_000_000, 5_000_000, 10_000_000, 25_000_000, 50_000_000,
+                100_000_000, 250_000_000, 500_000_000,
+              ],
+              maxPrice,
+            ).map((p) => (
+              <option value={p} key={p}>
+                {money(p)}
+              </option>
+            ))}
           </select>
         </label>
         <label>
           <span>Bedrooms</span>
-          <select
-            name="min_bedrooms"
-            defaultValue={params.get("min_bedrooms") || ""}
-          >
+          <select name="min_bedrooms" defaultValue={minBedrooms}>
             <option value="">Any</option>
-            {[1, 2, 3, 4, 5].map((n) => (
+            {choices([1, 2, 3, 4, 5, 6], minBedrooms).map((n) => (
               <option key={n} value={n}>
                 {n}+
               </option>
@@ -274,6 +398,10 @@ export function PropertyCard({
   highlighted?: boolean;
 }) {
   const preview = p.id.startsWith("preview");
+  const facts = propertyFacts(p);
+  // Lets the listing page offer the way back to this exact search.
+  const { pathname, search } = useLocation();
+  const from = { from: pathname + search };
   const distance = asNumber(p.distance_km);
   const extras =
     typeof p.move_in_total === "number" && p.move_in_total > p.price
@@ -282,7 +410,10 @@ export function PropertyCard({
   return (
     <article className={`property-card ${highlighted ? "highlighted" : ""}`}>
       <div className="card-image">
-        <Link to={preview ? "/properties" : `/properties/${p.slug}`}>
+        <Link
+          to={preview ? "/properties" : `/properties/${p.slug}`}
+          state={from}
+        >
           <img
             src={p.cover_image || p.images?.[0]?.url || hero}
             alt={p.title}
@@ -320,6 +451,7 @@ export function PropertyCard({
       </div>
       <Link
         className="card-copy"
+        state={from}
         to={preview ? "/properties" : `/properties/${p.slug}`}
       >
         <div className="card-price">
@@ -344,18 +476,24 @@ export function PropertyCard({
           )}
         </p>
         <div className="card-stats">
-          <span>
-            <BedDouble />
-            {p.bedrooms ?? "—"} beds
-          </span>
-          <span>
-            <Bath />
-            {p.bathrooms ?? "—"} baths
-          </span>
-          <span>
-            <Maximize />
-            {p.size_sqm ?? "—"} sqm
-          </span>
+          {facts.bedrooms && (
+            <span>
+              <BedDouble />
+              {facts.bedrooms.replace("bedroom", "bed")}
+            </span>
+          )}
+          {facts.bathrooms && (
+            <span>
+              <Bath />
+              {facts.bathrooms.replace("bathroom", "bath")}
+            </span>
+          )}
+          {facts.size && (
+            <span>
+              <Maximize />
+              {facts.size}
+            </span>
+          )}
         </div>
       </Link>
     </article>

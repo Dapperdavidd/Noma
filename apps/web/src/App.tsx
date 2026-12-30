@@ -1,9 +1,18 @@
-import { useCallback, useEffect, useState } from "react";
-import { Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { useCallback, useEffect, useLayoutEffect, useState } from "react";
+import {
+  Link,
+  Navigate,
+  Route,
+  Routes,
+  useLocation,
+  useNavigationType,
+} from "react-router-dom";
 import { ArrowRight } from "lucide-react";
 import { api, type User } from "./api";
 import { Auth, Protected } from "./auth";
 import { Header, Footer } from "./components";
+import { Browsable } from "./guest";
+import { usePageMeta } from "./meta";
 import { AgentProfile } from "./pages/AgentProfile";
 import { Account } from "./pages/Account";
 import { Console, AcceptInvitation } from "./console/Console";
@@ -31,6 +40,37 @@ function BillingReturn() {
   return <Navigate to={`/billing${useLocation().search}`} replace />;
 }
 
+/// Open each new page at its top. The browser does this for real page loads
+/// but not for moves inside the app, so a listing opened from far down the
+/// results would start halfway down. Going back is left to the browser, which
+/// puts the person where they were.
+function ScrollToTop() {
+  const { pathname, hash } = useLocation();
+  const type = useNavigationType();
+  useLayoutEffect(() => {
+    if (type !== "POP" && !hash) window.scrollTo(0, 0);
+    // Only a change of page counts, not a change of filters on the same one.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pathname]);
+  return null;
+}
+
+function NotFound() {
+  usePageMeta({ title: "Page not found | NOMA", noindex: true });
+  return (
+    <>
+      <Header />
+      <main id="main" className="section empty">
+        <h1>This door leads somewhere else.</h1>
+        <Link to="/" className="button olive">
+          Back home <ArrowRight size={16} />
+        </Link>
+      </main>
+      <Footer />
+    </>
+  );
+}
+
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
@@ -48,9 +88,17 @@ export default function App() {
   }, [refresh]);
   return (
     <Auth.Provider value={{ user, loading, refresh }}>
+      <ScrollToTop />
       <Routes>
         <Route path="/" element={<Home />} />
-        <Route path="/properties" element={<Browse />} />
+        <Route
+          path="/properties"
+          element={
+            <Browsable>
+              <Browse />
+            </Browsable>
+          }
+        />
         <Route path="/properties/:slug" element={<Detail />} />
         <Route path="/agents/:id" element={<PublicAgentProfile />} />
         <Route path="/login" element={<Authentication key="login" />} />
@@ -58,7 +106,14 @@ export default function App() {
         <Route path="/forgot-password" element={<ForgotPassword />} />
         <Route path="/reset-password" element={<ResetPassword />} />
         <Route path="/verify-email" element={<VerifyEmail />} />
-        <Route path="/discover" element={<Discover />} />
+        <Route
+          path="/discover"
+          element={
+            <Browsable>
+              <Discover />
+            </Browsable>
+          }
+        />
         <Route
           path="/saved-searches"
           element={
@@ -223,20 +278,7 @@ export default function App() {
             </>
           }
         />
-        <Route
-          path="*"
-          element={
-            <>
-              <Header />
-              <main id="main" className="section empty">
-                <h1>This door leads somewhere else.</h1>
-                <Link to="/" className="button olive">
-                  Back home <ArrowRight size={16} />
-                </Link>
-              </main>
-            </>
-          }
-        />
+        <Route path="*" element={<NotFound />} />
       </Routes>
     </Auth.Provider>
   );

@@ -8,6 +8,8 @@ const browser = await chromium.launch();
 let failures = 0;
 for (const path of paths) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  // The search pages open only for members and guests.
+  await page.addInitScript(() => localStorage.setItem("noma-guest", "1"));
   await page.goto(base + path, { waitUntil: "networkidle" }).catch(() => {});
   const report = await page.evaluate(() => {
     const limit = document.documentElement.clientWidth;

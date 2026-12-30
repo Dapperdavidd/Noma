@@ -9,11 +9,15 @@ export function useFavorites() {
   const { pathname, search } = useLocation();
   const [ids, setIds] = useState<string[]>([]);
   const [error, setError] = useState("");
+  /// False until the saved list has been read, so a page can wait before it
+  /// says that nothing is saved.
+  const [ready, setReady] = useState(false);
   useEffect(() => {
     if (user)
       api<string[]>("/favorites")
         .then(setIds)
-        .catch((e) => setError(e.message));
+        .catch((e) => setError(e.message))
+        .finally(() => setReady(true));
     else setIds([]);
   }, [user]);
   async function toggle(p: Property) {
@@ -38,5 +42,5 @@ export function useFavorites() {
       setError((e as Error).message);
     }
   }
-  return { ids, toggle, error };
+  return { ids, toggle, error, ready };
 }

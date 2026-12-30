@@ -538,6 +538,8 @@ export function PinPicker({
       setDescribed(null);
       return;
     }
+    // Naming the street needs the same service as address search.
+    if (!searchable) return;
     let cancelled = false;
     void describeCoordinate(value).then((description) => {
       if (!cancelled) setDescribed(description);
@@ -545,7 +547,7 @@ export function PinPicker({
     return () => {
       cancelled = true;
     };
-  }, [value]);
+  }, [value, searchable]);
 
   async function find(term: string) {
     setSearching(true);
@@ -579,41 +581,40 @@ export function PinPicker({
   return (
     <div className="pin-picker">
       <div className="pin-search">
-        <label>
-          {searchable
-            ? "Find the address on the map"
-            : "Find the address (address search is unavailable)"}
-          <div className="pin-search-row">
-            <input
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder={addressHint || "e.g. 12 Admiralty Way, Lekki"}
-              aria-describedby={listId}
-              disabled={!searchable}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                  void find(query);
-                }
-              }}
-            />
-            <button
-              type="button"
-              className="button outline"
-              disabled={!searchable || searching || query.trim().length < 3}
-              onClick={() => void find(query)}
-            >
-              <SearchIcon size={15} /> {searching ? "Searching…" : "Search"}
-            </button>
-            <button
-              type="button"
-              className="button outline"
-              onClick={() => void useMyLocation()}
-            >
-              <Crosshair size={15} /> Use my location
-            </button>
-          </div>
-        </label>
+        {searchable && (
+          <label>
+            Find the address on the map
+            <div className="pin-search-row">
+              <input
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder={addressHint || "e.g. 12 Admiralty Way, Lekki"}
+                aria-describedby={listId}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    void find(query);
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="button outline"
+                disabled={searching || query.trim().length < 3}
+                onClick={() => void find(query)}
+              >
+                <SearchIcon size={15} /> {searching ? "Searching…" : "Search"}
+              </button>
+            </div>
+          </label>
+        )}
+        <button
+          type="button"
+          className="button outline small"
+          onClick={() => void useMyLocation()}
+        >
+          <Crosshair size={15} /> Use my location
+        </button>
         {results.length > 0 && (
           <ul className="pin-results" id={listId}>
             {results.map((place) => (
@@ -636,7 +637,7 @@ export function PinPicker({
           </ul>
         )}
       </div>
-      {error && <Notice>{error}</Notice>}
+      {error && <Notice error>{error}</Notice>}
       {mapAvailable ? (
         <div
           ref={container}

@@ -4,6 +4,7 @@ import { ArrowRight, Heart } from "lucide-react";
 import { api, type Property } from "../api";
 import { Notice, PropertyCard } from "../components";
 import { useFavorites } from "../favorites";
+import { usePageMeta } from "../meta";
 
 export function Saved() {
   const favorites = useFavorites();
@@ -11,6 +12,8 @@ export function Saved() {
   const [cursor, setCursor] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState("");
+  const [loaded, setLoaded] = useState(false);
+  usePageMeta({ title: "Saved homes | NOMA", noindex: true });
   useEffect(() => {
     let active = true;
     async function load() {
@@ -23,15 +26,22 @@ export function Saved() {
         setCursor(found.next_cursor);
       }
     }
-    if (favorites.ids.length) void load().catch((e) => setError(e.message));
+    if (!favorites.ready) return;
+    if (favorites.ids.length)
+      void load()
+        .catch((e) => setError(e.message))
+        .finally(() => {
+          if (active) setLoaded(true);
+        });
     else {
       setItems([]);
       setCursor(null);
+      setLoaded(true);
     }
     return () => {
       active = false;
     };
-  }, [favorites.ids]);
+  }, [favorites.ids, favorites.ready]);
   async function showMore() {
     if (!cursor || loadingMore) return;
     setLoadingMore(true);
@@ -61,7 +71,14 @@ export function Saved() {
         are where you ask to hear about new ones.
       </p>
       {(error || favorites.error) && (
-        <Notice>{error || favorites.error}</Notice>
+        <Notice error>{error || favorites.error}</Notice>
+      )}
+      {!loaded && (
+        <div className="skeleton-grid">
+          {[1, 2, 3, 4].map((i) => (
+            <div className="skeleton" key={i} />
+          ))}
+        </div>
       )}
       <div className="property-grid">
         {items.map((p) => (
@@ -82,11 +99,15 @@ export function Saved() {
           {loadingMore ? "Loading…" : "Show more saved properties"}
         </button>
       )}
-      {!favorites.ids.length && (
+      {loaded && !items.length && !error && !favorites.error && (
         <div className="empty">
           <Heart size={40} />
           <h2>Something will feel right.</h2>
-          <p>Tap the heart on a property to keep it here.</p>
+          <p>
+            {favorites.ids.length
+              ? "The homes you saved are no longer available. Tap the heart on another to keep it here."
+              : "Tap the heart on a property to keep it here."}
+          </p>
           <Link to="/properties" className="button olive">
             Explore properties <ArrowRight size={16} />
           </Link>

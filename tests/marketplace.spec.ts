@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash, createHmac } from "node:crypto";
 import {
   test,
@@ -744,6 +744,114 @@ test("invalid location hierarchy, privilege escalation and cross-origin mutation
   ).toBe(403);
   await owner.client.dispose();
 });
+test("a visitor sees only the landing page until they sign in or choose to be a guest", async ({
+  page,
+}) => {
+  for (const viewport of [
+    { width: 1280, height: 800 },
+    { width: 390, height: 844 },
+  ]) {
+    await page.setViewportSize(viewport);
+    await page.goto("/");
+    await expect(
+      page.getByRole("link", { name: "Create an account" }),
+    ).toBeVisible();
+    // No search, no Buy, Rent or Short let tabs, and no listings.
+    await expect(
+      page.getByRole("button", { name: "Search properties" }),
+    ).toHaveCount(0);
+    for (const tab of ["Buy", "Rent", "Short let"])
+      await expect(
+        page.getByRole("button", { name: tab, exact: true }),
+      ).toHaveCount(0);
+    await expect(page.locator(".property-card")).toHaveCount(0);
+    await expect(page.locator('main a[href^="/properties"]')).toHaveCount(0);
+  }
+  // A search page sends them to the landing page, and remembers the address.
+  await page.goto("/properties?listing_type=sale");
+  await expect(page).toHaveURL("/");
+  await expect(
+    page.getByRole("main").getByRole("link", { name: "Sign in" }),
+  ).toHaveAttribute("href", /next=%2Fproperties/);
+  await page
+    .getByRole("main")
+    .getByRole("link", { name: "Browse as a guest" })
+    .click();
+  await expect(page).toHaveURL(/\/properties\?listing_type=sale/);
+  await page.reload();
+  await expect(page).toHaveURL(/\/properties\?listing_type=sale/);
+  // The main address is still the landing page for a guest.
+  await page.goto("/");
+  await expect(page.locator(".property-card")).toHaveCount(0);
+});
+test("a failed sign-in says what is wrong, without revealing who has an account", async ({
+  page,
+}) => {
+  const member = await account("user");
+  const messages: string[] = [];
+  for (const email of [member.email, "nobody-here@example.test"]) {
+    await page.goto("/login");
+    await page.getByLabel("Email address").fill(email);
+    await page
+      .getByLabel("Password", { exact: true })
+      .fill("not-the-right-passphrase");
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page.getByRole("alert")).toContainText("don’t match");
+    messages.push((await page.getByRole("alert").textContent()) || "");
+  }
+  expect(messages[0]).toBe(messages[1]);
+  await member.client.dispose();
+});
+test("registering an email twice says so, and points to signing in", async () => {
+  const member = await account("user");
+  const again = await member.client.post(`${baseURL}/auth/register`, {
+    data: {
+      email: member.email,
+      password: "Integration-test-passphrase!",
+      first_name: "Noma",
+      last_name: "Tester",
+    },
+  });
+  expect(again.status()).toBe(409);
+  expect((await again.json()).error).toContain("already exists. Sign in");
+  await member.client.dispose();
+});
+test("joining with Google uses the account type chosen on the form", async ({
+  page,
+}) => {
+  // Google itself cannot run here, so its script is replaced by a button that
+  // hands back a credential, and the request NOMA then makes is inspected.
+  await page.route("**/api/v1/auth/providers", (route) =>
+    route.fulfill({ json: { google_client_id: "test", email: false } }),
+  );
+  await page.route("https://accounts.google.com/gsi/client", (route) =>
+    route.fulfill({
+      contentType: "text/javascript",
+      body: `let callback;
+        window.google = { accounts: { id: {
+          initialize(options) { callback = options.callback; },
+          renderButton(target) {
+            const button = document.createElement("button");
+            button.textContent = "Google";
+            button.onclick = () => callback({ credential: "test" });
+            target.append(button);
+          },
+        } } };`,
+    }),
+  );
+  await page.route("**/api/v1/auth/google", (route) =>
+    route.fulfill({ status: 400, json: { error: "Stopped by the test" } }),
+  );
+  await page.goto("/join");
+  const google = page.getByRole("button", { name: "Google" });
+  await expect(google).toBeVisible();
+  await page.getByLabel("I’m here to").selectOption("agent");
+  // The button is drawn again for the new choice.
+  await expect(google).toHaveCount(1);
+  const sent = page.waitForRequest("**/api/v1/auth/google");
+  await google.click();
+  expect((await sent).postDataJSON().role).toBe("agent");
+});
 test("homepage and mobile search remain usable", async ({ page }) => {
   await page.goto("/");
   await expect(
@@ -755,9 +863,6 @@ test("homepage and mobile search remain usable", async ({ page }) => {
   });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
-  await expect(
-    page.getByRole("button", { name: "Search properties" }),
-  ).toBeVisible();
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(390);
@@ -765,6 +870,13 @@ test("homepage and mobile search remain usable", async ({ page }) => {
     path: "test-results/home-mobile.png",
     fullPage: true,
   });
+  await page
+    .getByRole("main")
+    .getByRole("link", { name: "Browse as a guest" })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Search properties" }),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Toggle navigation" }).click();
   await expect(
     page
@@ -856,10 +968,10 @@ test("a signed-in user can create a rental draft and publish through the browser
   await page.getByRole("button", { name: "Use these coordinates" }).click();
   await expect(page.getByText(/Pin placed/)).toBeVisible();
   await page
-    .getByLabel("Property image URLs")
+    .getByLabel("Photo links, one per line")
     .fill("https://images.unsplash.com/photo-1600596542815-ffad4c1539a9");
   await page
-    .getByLabel("Video or YouTube URLs")
+    .getByLabel("Video or YouTube links, one per line")
     .fill("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
   await page.getByRole("button", { name: "Save draft" }).click();
   await expect(page).toHaveURL("/dashboard");
@@ -2437,6 +2549,7 @@ test("the map actually renders and loads tiles in the browser", async ({
     if (message.type() === "error") failures.push(message.text());
   });
 
+  await page.addInitScript(() => localStorage.setItem("noma-guest", "1"));
   await page.goto("/properties");
   await page.getByRole("button", { name: "Map", exact: true }).click();
 
@@ -2717,4 +2830,260 @@ test("saved searches are private, bounded, and stoppable without signing in", as
     ),
   ).toBe("t");
   await anonymous.dispose();
+});
+
+/// Sign the browser in as an account made through the API.
+async function signIn(
+  page: import("@playwright/test").Page,
+  client: APIRequestContext,
+) {
+  const { cookies } = await client.storageState();
+  await page
+    .context()
+    .addCookies(cookies.map((cookie) => ({ ...cookie, domain: "localhost" })));
+}
+
+async function publish(client: APIRequestContext, id: string) {
+  const response = await client.patch(`${baseURL}/properties/${id}/status`, {
+    data: { status: "active" },
+  });
+  expect(response.status(), await response.text()).toBe(204);
+}
+
+test("a lister's private notes stay private, and only real changes are announced", async () => {
+  const owner = await account();
+  const seeker = await account("user");
+  const property = await create(owner.client, "A home with a private history");
+  await publish(owner.client, property.id);
+  expect(
+    (
+      await seeker.client.post(
+        `${baseURL}/properties/${property.id}/inquiries`,
+        { data: { message: "Is this home still available?" } },
+      )
+    ).status(),
+  ).toBe(201);
+  const inquiry = (
+    await (await owner.client.get(`${baseURL}/dashboard/inquiries`)).json()
+  ).data[0].id;
+  const update = (data: Record<string, unknown>) =>
+    owner.client.patch(`${baseURL}/dashboard/inquiries/${inquiry}`, { data });
+  const news = async () =>
+    (await (await seeker.client.get(`${baseURL}/notifications`)).json()).data;
+
+  const note = "Offered too little, reply last";
+  expect(
+    (await update({ status: "new", channel: "phone", note })).status(),
+  ).toBe(204);
+  expect(await news()).toEqual([]);
+  expect((await update({ status: "contacted" })).status()).toBe(204);
+  const [notification] = await news();
+  expect(notification.body).toContain("as contacted");
+  expect(notification.href).toBe(`/properties/${property.slug}`);
+
+  const timeline = `${baseURL}/dashboard/inquiries/${inquiry}/timeline`;
+  const own = await (await owner.client.get(timeline)).json();
+  expect(own.data[0]).toMatchObject({ note, channel: "phone" });
+  const theirs = await (await seeker.client.get(timeline)).json();
+  expect(theirs.data).toHaveLength(2);
+  expect(theirs.data[0]).toMatchObject({ note: null, channel: null });
+  expect(JSON.stringify(theirs)).not.toContain(note);
+  await Promise.all([owner.client.dispose(), seeker.client.dispose()]);
+});
+
+test("a public listing leaves out the lister's phone and internal fields", async () => {
+  const owner = await account();
+  const anonymous = await request.newContext();
+  await owner.client.put(`${baseURL}/account/profile`, {
+    data: {
+      first_name: "Ada",
+      last_name: "Okafor",
+      phone: "+234 801 234 5678",
+    },
+  });
+  const property = await create(owner.client, "A home with a quiet lister");
+  await publish(owner.client, property.id);
+  const url = `${baseURL}/properties/${property.slug}`;
+  const seen = await (await anonymous.get(url)).json();
+  expect(seen.agent.phone).toBeNull();
+  for (const field of ["closed_reason", "coordinates_source"])
+    expect(seen).not.toHaveProperty(field);
+  expect(seen.images[0]).not.toHaveProperty("upload_id");
+  const own = await (await owner.client.get(url)).json();
+  expect(own.agent.phone).toBe("+234 801 234 5678");
+  expect(own).toHaveProperty("closed_reason");
+  expect(own.images[0]).toHaveProperty("upload_id");
+  await Promise.all([owner.client.dispose(), anonymous.dispose()]);
+});
+
+test("refusals say what is wrong", async () => {
+  const owner = await account();
+  const seeker = await account("user");
+  const property = await create(owner.client, "A home people ask about twice");
+  await publish(owner.client, property.id);
+  const twice = async (path: string, data: Record<string, unknown>) => {
+    const url = `${baseURL}/properties/${property.id}/${path}`;
+    expect((await seeker.client.post(url, { data })).status()).toBe(201);
+    const again = await seeker.client.post(url, { data });
+    expect(again.status()).toBe(409);
+    return (await again.json()).error;
+  };
+  expect(
+    await twice("inspections", {
+      note: "Could I visit this week?",
+      proposed_at: new Date(Date.now() + 86_400_000).toISOString(),
+    }),
+  ).toContain("already have an open inspection request");
+  expect(
+    await twice("reports", {
+      category: "inaccurate",
+      details: "The bedroom count looks wrong.",
+    }),
+  ).toContain("already reported this listing");
+
+  const abroad = await owner.client.post(`${baseURL}/properties`, {
+    data: listing("A home pinned in London", {
+      latitude: 51.5,
+      longitude: -0.12,
+    }),
+  });
+  expect(abroad.status()).toBe(400);
+  expect((await abroad.json()).error).toContain("outside Nigeria");
+  // A character the database cannot store is a bad request, not a crash.
+  expect(
+    (await seeker.client.get(`${baseURL}/properties?q=%00`)).status(),
+  ).toBe(400);
+  await Promise.all([owner.client.dispose(), seeker.client.dispose()]);
+});
+
+test("a phone can reach every part of a signed-in account", async ({
+  page,
+}) => {
+  const member = await account("user");
+  await signIn(page, member.client);
+  for (const width of [375, 700]) {
+    await page.setViewportSize({ width, height: 700 });
+    for (const [name, path] of [
+      ["Dashboard", "/dashboard"],
+      ["Saved homes", "/saved"],
+      ["Notifications", "/notifications"],
+      ["Your account", "/account"],
+    ]) {
+      await page.goto("/discover");
+      await page.getByRole("button", { name: "Toggle navigation" }).click();
+      await page
+        .getByRole("navigation")
+        .getByRole("link", { name, exact: true })
+        .click();
+      await expect(page).toHaveURL(path);
+    }
+  }
+  await page.getByRole("button", { name: "Toggle navigation" }).click();
+  await page
+    .getByRole("navigation")
+    .getByRole("button", { name: "Sign out" })
+    .click();
+  await expect(page).toHaveURL("/");
+  expect((await member.client.get(`${baseURL}/auth/me`)).status()).toBe(401);
+  await member.client.dispose();
+});
+
+test("a new search keeps the other filters, and a listing opens at its top", async ({
+  page,
+}) => {
+  const owner = await account();
+  const tag = `Scroll${Date.now()}`;
+  for (const number of [1, 2, 3, 4, 5, 6]) {
+    const property = await create(owner.client, `${tag} home ${number}`);
+    await publish(owner.client, property.id);
+  }
+  await signIn(page, owner.client);
+  await page.setViewportSize({ width: 375, height: 700 });
+  await page.goto("/discover");
+  // Discover shows everything, and says so.
+  await expect(
+    page.getByRole("button", { name: "All", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await page.goto("/properties?media=photos&sort=price_asc&max_price=90000000");
+  await page.getByLabel("Location or property").fill(tag);
+  await page.getByRole("button", { name: "Search properties" }).click();
+  await expect(page).toHaveURL(new RegExp(`q=${tag}`));
+  const search = new URL(page.url()).searchParams;
+  expect(search.get("media")).toBe("photos");
+  expect(search.get("sort")).toBe("price_asc");
+  expect(search.get("max_price")).toBe("90000000");
+  expect(search.has("listing_type")).toBe(false);
+
+  const cards = page.locator(".property-card .card-copy");
+  await expect(cards).toHaveCount(6);
+  const last = cards.last();
+  await last.scrollIntoViewIfNeeded();
+  expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(300);
+  await last.click();
+  await expect(page.getByRole("heading", { level: 1 })).toContainText(tag);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  // The lister sees a way to edit, not a form for writing to themselves.
+  await expect(
+    page.getByRole("link", { name: "Edit your listing" }),
+  ).toBeVisible();
+  await expect(page.getByLabel("Your message")).toHaveCount(0);
+  await page.getByRole("link", { name: "Back to properties" }).click();
+  await expect(page).toHaveURL(new RegExp(`q=${tag}.*`));
+  await owner.client.dispose();
+});
+
+test("the map's worker loads in the production build", async ({ page }) => {
+  // The other map test runs on the development server, where the worker is
+  // always found. The build moves files, and a worker left behind shows up as a
+  // blank map on the real site alone.
+  const directory = `${process.cwd()}/test-results/production-build`;
+  const vite = `${process.cwd()}/node_modules/.bin/vite`;
+  const cwd = `${process.cwd()}/apps/web`;
+  execFileSync(vite, ["build", "--outDir", directory, "--emptyOutDir"], {
+    cwd,
+  });
+  const server = spawn(
+    vite,
+    ["preview", "--outDir", directory, "--port", "5175", "--strictPort"],
+    {
+      cwd,
+      env: { ...process.env, NOMA_API_TARGET: apiOrigin },
+      stdio: "ignore",
+    },
+  );
+  try {
+    await page.route("https://tiles.openfreemap.org/**", (route) =>
+      route.fulfill({
+        json: { version: 8, sources: {}, layers: [] },
+        headers: { "Access-Control-Allow-Origin": "*" },
+      }),
+    );
+    const failures: string[] = [];
+    page.on("console", (message) => {
+      if (/worker/i.test(message.text())) failures.push(message.text());
+    });
+    await page.addInitScript(() => localStorage.setItem("noma-guest", "1"));
+    await expect
+      .poll(
+        () =>
+          page.request
+            .get("http://localhost:5175/")
+            .then((response) => response.status())
+            .catch(() => 0),
+        { timeout: 15_000 },
+      )
+      .toBe(200);
+    await page.goto("http://localhost:5175/properties");
+    const worker = page.waitForResponse((response) =>
+      response.url().includes("maplibre-gl-worker"),
+    );
+    await page.getByRole("button", { name: "Map", exact: true }).click();
+    const response = await worker;
+    expect(response.status()).toBe(200);
+    expect(response.headers()["content-type"]).toContain("javascript");
+    await expect(page.locator("canvas.maplibregl-canvas")).toBeVisible();
+    expect(failures).toEqual([]);
+  } finally {
+    server.kill();
+  }
 });
